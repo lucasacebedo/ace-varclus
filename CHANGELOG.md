@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.2.0-alpha.1 — 2026-12-06
+
+- Added automatic mixed numerical, categorical, boolean, datetime, and missing-value handling.
+- Added cross-fitted regularized WOE for binary targets.
+- Added one-vs-rest WOE for multiclass targets.
+- Added cross-fitted smoothed target means for regression.
+- Added target-free robust/frequency fallback.
+- Added rare and unseen category handling.
+- Added automatic bin-count and smoothing budgets.
+- Added per-feature parallel preprocessing and subtractive sufficient-statistics cross-fitting.
+- Added group-aware clustering so expanded multiclass encodings remain one logical original variable.
+- Added `output="original"` for downstream models with native categorical handling.
+- Added leakage, missing, high-cardinality, multiclass, regression, pipeline, and cloneability tests.

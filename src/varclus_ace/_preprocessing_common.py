@@ -1,0 +1,331 @@
+"""Shared data handling for the mixed-data encoder."""
+
+from __future__ import annotations
+
+from math import ceil
+from typing import Any
+import warnings
+
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.utils.multiclass import type_of_target
+from sklearn.utils.validation import check_is_fitted
+
+from ._preprocessing_types import _EPS, _MISSING, _RARE, _FeatureState
+
+
+class _CommonMixin:
+    def _to_frame(self, X: Any, *, fitting: bool) -> pd.DataFrame:
+        if isinstance(X, pd.DataFrame):
+            frame = X
+        else:
+            array = np.asarray(X)
+            if array.ndim != 2:
+                raise ValueError('X must be a two-dimensional array or DataFrame.')
+            if fitting:
+                columns = [f'x{i}' for i in range(array.shape[1])]
+            else:
+                check_is_fitted(self, 'feature_names_in_')
+                if array.shape[1] != len(self.feature_names_in_):
+                    raise ValueError(f'X has {array.shape[1]} columns; expected {len(self.feature_names_in_)}.')
+                columns = list(self.feature_names_in_)
+            frame = pd.DataFrame(array, columns=columns)
+        if fitting:
+            if frame.columns.duplicated().any():
+                duplicates = frame.columns[frame.columns.duplicated()].tolist()
+                raise ValueError(f'Duplicate column names are not supported: {duplicates}')
+            return frame
+        if frame.shape[1] != len(self.feature_names_in_):
+            raise ValueError(f'X has {frame.shape[1]} columns; expected {len(self.feature_names_in_)}.')
+        missing = [name for name in self.feature_names_in_ if name not in frame.columns]
+        if missing:
+            raise ValueError(f'X is missing fitted columns: {missing}')
+        return frame.loc[:, self.feature_names_in_]
+
+    def _prepare_target(self, y: Any | None, n_samples: int) -> dict[str, Any]:
+        if y is None:
+            if self.encoding not in {'auto', 'unsupervised'}:
+                raise ValueError(f'encoding={self.encoding!r} requires y.')
+            return {'mode': 'unsupervised', 'target_type': 'none', 'values': None}
+        values = np.asarray(y)
+        if values.ndim != 1 or values.shape[0] != n_samples:
+            raise ValueError('y must be one-dimensional and have the same number of rows as X.')
+        if pd.isna(values).any():
+            raise ValueError('Missing target values are not supported; filter or impute y first.')
+        target_type = type_of_target(values)
+        requested = self.encoding
+        if target_type == 'binary':
+            classes = np.unique(values)
+            positive = self.positive_label if self.positive_label is not None else classes[-1]
+            if positive not in classes:
+                raise ValueError(f'positive_label={positive!r} is not present in y.')
+            encoded = (values == positive).astype(np.int8)
+            mode = 'woe' if requested == 'auto' else requested
+            if mode not in {'woe', 'target'}:
+                raise ValueError("Binary y supports encoding='auto', 'woe', or 'target'.")
+            return {'mode': mode, 'target_type': 'binary', 'values': encoded, 'classes': classes, 'positive_label': positive}
+        if target_type == 'multiclass':
+            classes, encoded = np.unique(values, return_inverse=True)
+            mode = 'multiclass_woe' if requested == 'auto' else requested
+            if mode not in {'multiclass_woe', 'target'}:
+                raise ValueError("Multiclass y supports encoding='auto', 'multiclass_woe', or 'target'.")
+            return {'mode': mode, 'target_type': 'multiclass', 'values': encoded.astype(np.int32), 'classes': classes}
+        if target_type in {'continuous', 'continuous-multioutput'}:
+            if target_type == 'continuous-multioutput':
+                warnings.warn('Multioutput regression is reduced to its first target in this alpha release.', RuntimeWarning, stacklevel=2)
+                values = values[:, 0]
+            mode = 'target_mean' if requested == 'auto' else requested
+            if mode not in {'target', 'target_mean'}:
+                raise ValueError("Continuous y supports encoding='auto', 'target', or 'target_mean'.")
+            return {'mode': mode, 'target_type': 'continuous', 'values': values.astype(np.float64), 'classes': None}
+        warnings.warn(f'Unsupported target type {target_type!r}; falling back to unsupervised encoding.', RuntimeWarning, stacklevel=2)
+        return {'mode': 'unsupervised', 'target_type': target_type, 'values': None}
+
+    def _make_fold_ids(self, y: np.ndarray | None, target_type: str, n_samples: int) -> np.ndarray | None:
+        if y is None:
+            return None
+        requested = max(2, int(self.cv))
+        if target_type in {'binary', 'multiclass'}:
+            counts = np.bincount(np.asarray(y, dtype=np.int64))
+            folds = min(requested, int(counts.min()))
+            if folds < 2:
+                raise ValueError('Each target class needs at least two observations for cross-fitting.')
+            splitter = StratifiedKFold(n_splits=folds, shuffle=True, random_state=self.random_state)
+            splits = splitter.split(np.zeros(n_samples), y)
+        else:
+            folds = min(requested, n_samples)
+            if folds < 2:
+                raise ValueError('At least two observations are required for cross-fitting.')
+            splitter = KFold(n_splits=folds, shuffle=True, random_state=self.random_state)
+            splits = splitter.split(np.zeros(n_samples))
+        fold_ids = np.empty(n_samples, dtype=np.int32)
+        for fold, (_, validation) in enumerate(splits):
+            fold_ids[validation] = fold
+        return fold_ids
+
+    def _infer_feature_kinds(self, frame: pd.DataFrame) -> dict[str, str]:
+        categorical_overrides = self._resolve_feature_overrides(self.categorical_features, frame.columns)
+        numerical_overrides = self._resolve_feature_overrides(self.numerical_features, frame.columns)
+        overlap = categorical_overrides & numerical_overrides
+        if overlap:
+            raise ValueError(f'Features cannot be both categorical and numerical: {sorted(overlap)}')
+        result: dict[str, str] = {}
+        n_samples = max(len(frame), 1)
+        for name in frame.columns:
+            if name in categorical_overrides:
+                result[name] = 'categorical'
+                continue
+            if name in numerical_overrides:
+                result[name] = 'numerical'
+                continue
+            series = frame[name]
+            dtype = series.dtype
+            if pd.api.types.is_datetime64_any_dtype(dtype):
+                result[name] = 'datetime'
+            elif pd.api.types.is_object_dtype(dtype) or isinstance(dtype, pd.CategoricalDtype) or pd.api.types.is_bool_dtype(dtype) or pd.api.types.is_string_dtype(dtype):
+                result[name] = 'categorical'
+            elif pd.api.types.is_numeric_dtype(dtype):
+                if self._integer_should_be_categorical(series, n_samples):
+                    result[name] = 'categorical'
+                else:
+                    result[name] = 'numerical'
+            else:
+                result[name] = 'categorical'
+        return result
+
+    def _integer_should_be_categorical(self, series: pd.Series, n_samples: int) -> bool:
+        if self.integer_as_categorical is False:
+            return False
+        if self.integer_as_categorical is True:
+            return pd.api.types.is_integer_dtype(series.dtype)
+        if self.integer_as_categorical != 'auto':
+            raise ValueError("integer_as_categorical must be True, False, or 'auto'.")
+        if not pd.api.types.is_integer_dtype(series.dtype):
+            return False
+        unique = int(series.nunique(dropna=True))
+        threshold = min(32, max(8, int(np.sqrt(n_samples))))
+        return unique <= threshold and unique / n_samples <= 0.02
+
+    @staticmethod
+    def _resolve_feature_overrides(values: list[str | int] | None, columns: pd.Index) -> set[str]:
+        if not values:
+            return set()
+        resolved: set[str] = set()
+        for value in values:
+            if isinstance(value, int):
+                resolved.add(str(columns[value]))
+            else:
+                resolved.add(str(value))
+        return resolved
+
+    def _numeric_values(self, series: pd.Series, kind: str) -> np.ndarray:
+        if kind == 'datetime':
+            converted = pd.to_datetime(series, errors='coerce')
+            values = converted.astype('int64', copy=False).to_numpy(dtype=np.float64)
+            values[converted.isna().to_numpy()] = np.nan
+            values /= 86400000000000.0
+            return values
+        return pd.to_numeric(series, errors='coerce').to_numpy(dtype=np.float64)
+
+    def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
+        finite = values[np.isfinite(values)]
+        unique = int(np.unique(finite).size)
+        if unique <= 1:
+            return [1]
+        if isinstance(self.max_bins, int):
+            return [max(2, min(int(self.max_bins), unique))]
+        heuristic = max(4, min(20, int(round(np.log2(max(finite.size, 2))))))
+        heuristic = min(heuristic, unique)
+        if self.optimization_ == 'fast':
+            return [heuristic]
+        if self.optimization_ == 'balanced':
+            candidates = [4, 8, 12, 20]
+        else:
+            candidates = [3, 4, 6, 8, 12, 16, 20, 32]
+        candidates.append(heuristic)
+        return sorted({max(2, min(value, unique)) for value in candidates})
+
+    def _make_numeric_codes(self, values: np.ndarray, requested_bins: int) -> tuple[np.ndarray, np.ndarray, int, int | None]:
+        finite_mask = np.isfinite(values)
+        finite = values[finite_mask]
+        if finite.size == 0:
+            return (np.zeros(values.size, dtype=np.int32), np.asarray([], dtype=np.float64), 1, 0)
+        if requested_bins <= 1 or np.unique(finite).size <= 1:
+            codes = np.zeros(values.size, dtype=np.int32)
+            if (~finite_mask).any():
+                codes[~finite_mask] = 1
+                return (codes, np.asarray([], dtype=np.float64), 2, 1)
+            return (codes, np.asarray([], dtype=np.float64), 1, None)
+        sample = finite
+        if sample.size > self.tuning_sample_size:
+            rng = np.random.default_rng(self.random_state)
+            sample = rng.choice(sample, size=self.tuning_sample_size, replace=False)
+        quantiles = np.linspace(0.0, 1.0, requested_bins + 1)[1:-1]
+        try:
+            edges = np.quantile(sample, quantiles, method='linear')
+        except TypeError:
+            edges = np.quantile(sample, quantiles, interpolation='linear')
+        edges = np.unique(edges[np.isfinite(edges)])
+        codes = np.searchsorted(edges, values, side='right').astype(np.int32)
+        nonmissing_bins = int(edges.size + 1)
+        missing_bin = nonmissing_bins
+        if (~finite_mask).any():
+            codes[~finite_mask] = missing_bin
+            return (codes, edges.astype(np.float64), nonmissing_bins + 1, missing_bin)
+        return (codes, edges.astype(np.float64), nonmissing_bins, None)
+
+    def _make_categorical_codes(self, series: pd.Series) -> tuple[np.ndarray, dict[str, int], int]:
+        normalized = series.astype('string').fillna(_MISSING)
+        counts = normalized.value_counts(dropna=False)
+        minimum = max(self.min_category_count, int(ceil(self.rare_category_fraction * len(series))))
+        keep = [value for value, count in counts.items() if count >= minimum or value == _MISSING]
+        max_explicit = max(1, self.max_categories - 1)
+        if len(keep) > max_explicit:
+            ranked = counts.loc[keep].sort_values(ascending=False)
+            keep = list(ranked.iloc[:max_explicit].index)
+            if _MISSING in counts.index and _MISSING not in keep:
+                keep[-1] = _MISSING
+        has_rare = len(keep) < counts.size
+        categories = list(dict.fromkeys(keep))
+        if has_rare:
+            categories.append(_RARE)
+        mapping = {str(value): idx for idx, value in enumerate(categories)}
+        rare_code = mapping.get(_RARE, -1)
+        raw = normalized.astype(str).to_numpy()
+        codes = np.fromiter((mapping.get(value, rare_code) for value in raw), dtype=np.int32, count=len(raw))
+        if (codes < 0).any():
+            mapping[_RARE] = len(mapping)
+            codes[codes < 0] = mapping[_RARE]
+        return (codes, mapping, len(mapping))
+
+    def _transform_feature(self, series: pd.Series, state: _FeatureState) -> np.ndarray:
+        if state.mode == 'robust':
+            values = self._numeric_values(series, state.kind)
+            missing = ~np.isfinite(values)
+            transformed = (np.where(missing, state.median, values) - float(state.median)) / float(state.scale)
+            blocks = [transformed]
+            if state.add_missing_indicator:
+                blocks.append(missing.astype(np.float64))
+            return np.column_stack(blocks)
+        if state.kind in {'numerical', 'datetime'}:
+            values = self._numeric_values(series, state.kind)
+            edges = state.edges if state.edges is not None else np.asarray([], dtype=float)
+            codes = np.searchsorted(edges, values, side='right').astype(np.int32)
+            missing = ~np.isfinite(values)
+            nonmissing_bins = len(edges) + 1
+            if missing.any():
+                if state.missing_bin_index is None:
+                    codes[missing] = -1
+                else:
+                    codes[missing] = state.missing_bin_index
+        else:
+            mapping = state.category_to_bin or {}
+            normalized = series.astype('string').fillna(_MISSING).astype(str).to_numpy()
+            rare_code = mapping.get(_RARE, -1)
+            codes = np.fromiter((-1 if value == _MISSING and value not in mapping else mapping.get(value, rare_code) for value in normalized), dtype=np.int32, count=len(normalized))
+        encoding = np.asarray(state.full_encoding, dtype=np.float64)
+        unknown = np.asarray(state.unknown_encoding, dtype=np.float64)
+        if encoding.ndim == 1:
+            output = np.empty((len(codes), 1), dtype=np.float64)
+            known = (codes >= 0) & (codes < encoding.shape[0])
+            output[:, 0] = float(unknown.ravel()[0])
+            output[known, 0] = encoding[codes[known]]
+            return output
+        output = np.tile(unknown.reshape(1, -1), (len(codes), 1))
+        known = (codes >= 0) & (codes < encoding.shape[0])
+        output[known] = encoding[codes[known], :]
+        return output
+
+    def _resolve_optimization(self, n_samples: int, n_features: int) -> str:
+        if self.optimization in {'fast', 'balanced', 'thorough'}:
+            return self.optimization
+        if self.optimization != 'auto':
+            raise ValueError("optimization must be 'auto', 'fast', 'balanced', or 'thorough'.")
+        work = n_samples * n_features
+        if work > 50000000:
+            return 'fast'
+        if work > 5000000:
+            return 'balanced'
+        return 'thorough'
+
+    def _candidate_smoothing(self) -> list[float]:
+        if isinstance(self.smoothing, (int, float)):
+            value = float(self.smoothing)
+            if value <= 0:
+                raise ValueError('smoothing must be positive.')
+            return [value]
+        if self.smoothing != 'auto':
+            raise ValueError("smoothing must be a positive number or 'auto'.")
+        if self.optimization_ == 'fast':
+            return [2.0]
+        if self.optimization_ == 'balanced':
+            return [0.5, 2.0, 10.0]
+        return [0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0]
+
+    def _resolve_missing_indicator(self, has_missing: bool) -> bool:
+        if self.add_missing_indicators is True:
+            return True
+        if self.add_missing_indicators is False:
+            return False
+        if self.add_missing_indicators != 'auto':
+            raise ValueError("add_missing_indicators must be True, False, or 'auto'.")
+        return bool(has_missing)
+
+    def _validate_params(self) -> None:
+        if self.encoding not in {'auto', 'woe', 'target', 'target_mean', 'multiclass_woe', 'unsupervised'}:
+            raise ValueError('Unsupported encoding mode.')
+        if not (isinstance(self.max_bins, int) or self.max_bins == 'auto'):
+            raise ValueError("max_bins must be an integer or 'auto'.")
+        if isinstance(self.max_bins, int) and self.max_bins < 2:
+            raise ValueError('max_bins must be at least 2.')
+        if self.max_categories < 2:
+            raise ValueError('max_categories must be at least 2.')
+        if self.min_category_count < 1:
+            raise ValueError('min_category_count must be positive.')
+        if not 0 <= self.rare_category_fraction < 1:
+            raise ValueError('rare_category_fraction must be in [0, 1).')
+        if self.cv < 2:
+            raise ValueError('cv must be at least 2.')
+        if self.woe_clip <= 0:
+            raise ValueError('woe_clip must be positive.')

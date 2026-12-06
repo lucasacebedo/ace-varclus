@@ -1,0 +1,24 @@
+{
+  "rows": 100000,
+  "numeric_features": 12,
+  "categorical_features": 8,
+  "encoded_shape": [
+    100000,
+    20
+  ],
+  "selected_shape": [
+    100000,
+    2
+  ],
+  "preprocessing_seconds": 0.24420540600112872,
+  "selector_seconds": 0.259192149998853,
+  "rows_features_per_second_preprocessing": 8189826.886923036,
+  "peak_rss_mb": 285.83984375,
+  "python": "3.13.5",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "n_jobs": -1,
+  "selected_features": [
+    "num_006",
+    "cat_001"
+  ]
+}

@@ -1,0 +1,90 @@
+import numpy as np
+import pandas as pd
+from sklearn.base import clone
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+from sklearn.pipeline import make_pipeline
+
+from varclus_ace import VarClusACE
+
+
+def _correlated_mixed_frame(n=700, seed=17):
+    rng = np.random.default_rng(seed)
+    latent = rng.normal(size=n)
+    X = pd.DataFrame(
+        {
+            "x1": latent + rng.normal(scale=0.08, size=n),
+            "x2": latent + rng.normal(scale=0.10, size=n),
+            "x3": -latent + rng.normal(scale=0.10, size=n),
+            "noise": rng.normal(size=n),
+            "segment": np.where(latent > 0, "positive", "negative"),
+        }
+    )
+    X.loc[rng.choice(n, 30, replace=False), "x1"] = np.nan
+    X.loc[rng.choice(n, 20, replace=False), "segment"] = None
+    y = (latent + rng.normal(scale=0.5, size=n) > 0).astype(int)
+    return X, y
+
+
+def test_selector_reduces_redundant_features_and_transforms_new_data():
+    X, y = _correlated_mixed_frame()
+    selector = VarClusACE(optimization="fast", n_jobs=1, random_state=3)
+    transformed = selector.fit_transform(X, y)
+
+    assert 1 <= len(selector.selected_features_) < X.shape[1]
+    assert transformed.shape[1] == len(selector.selected_encoded_features_)
+    assert selector.transform(X.head()).shape == (5, transformed.shape[1])
+    assert np.isfinite(transformed).all()
+    assert selector.get_support().sum() == len(selector.selected_features_)
+
+
+def test_selector_is_pipeline_compatible_without_manual_preprocessing():
+    X, y = _correlated_mixed_frame(n=500)
+    model = make_pipeline(
+        VarClusACE(optimization="fast", n_jobs=1, random_state=4),
+        LogisticRegression(max_iter=500),
+    )
+    scores = cross_val_score(model, X, y, cv=3, scoring="roc_auc")
+    assert np.isfinite(scores).all()
+    assert scores.mean() > 0.75
+
+
+def test_output_original_preserves_dataframe_columns_for_native_models():
+    X, y = _correlated_mixed_frame()
+    selector = VarClusACE(
+        output="original",
+        optimization="fast",
+        n_jobs=1,
+        random_state=5,
+    )
+    selected = selector.fit_transform(X, y)
+
+    assert isinstance(selected, pd.DataFrame)
+    assert list(selected.columns) == list(selector.selected_features_)
+    assert selected.shape[1] == selector.get_support().sum()
+
+
+def test_multiclass_selection_operates_on_original_feature_groups():
+    rng = np.random.default_rng(12)
+    n = 450
+    X = pd.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "x_copy": rng.normal(size=n),
+            "cat": rng.choice(["a", "b", "c"], size=n),
+        }
+    )
+    X["x_copy"] = X["x"] + rng.normal(scale=0.05, size=n)
+    y = np.digitize(X["x"] + rng.normal(scale=0.5, size=n), [-0.5, 0.5])
+    selector = VarClusACE(optimization="fast", n_jobs=1)
+    transformed = selector.fit_transform(X, y)
+
+    assert len(selector.preprocessor_.get_feature_names_out()) == X.shape[1] * 3
+    assert selector.get_support().shape == (X.shape[1],)
+    assert transformed.shape[1] >= len(selector.selected_features_)
+
+
+def test_cloneability():
+    estimator = VarClusACE(max_bins=10, quality="fast", output="encoded")
+    cloned = clone(estimator)
+    assert cloned.get_params() == estimator.get_params()
