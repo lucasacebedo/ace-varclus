@@ -18,6 +18,8 @@ model.fit(X_train, y_train)
 
 No manual imputation, one-hot encoding, WOE calculation, or feature-type declaration is required for ordinary pandas DataFrames.
 
+For binary risk targets with labels other than `0/1`, set the event explicitly, for example `VarClusACE(positive_label="bad")`.
+
 ## What `auto` does
 
 | Problem | Training representation |

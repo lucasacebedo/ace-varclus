@@ -43,7 +43,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         integer_as_categorical: bool | str = "auto",
         add_missing_indicators: bool | str = "auto",
         max_categories: int = 256,
+        min_category_count: int = 2,
         rare_category_fraction: float = 0.005,
+        tuning_sample_size: int = 250_000,
+        positive_label: Any | None = None,
+        woe_clip: float = 8.0,
         n_jobs: int | None = None,
         random_state: int | None = 42,
     ) -> None:
@@ -63,7 +67,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.integer_as_categorical = integer_as_categorical
         self.add_missing_indicators = add_missing_indicators
         self.max_categories = max_categories
+        self.min_category_count = min_category_count
         self.rare_category_fraction = rare_category_fraction
+        self.tuning_sample_size = tuning_sample_size
+        self.positive_label = positive_label
+        self.woe_clip = woe_clip
         self.n_jobs = n_jobs
         self.random_state = random_state
 
@@ -114,7 +122,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             integer_as_categorical=self.integer_as_categorical,
             add_missing_indicators=self.add_missing_indicators,
             max_categories=self.max_categories,
+            min_category_count=self.min_category_count,
             rare_category_fraction=self.rare_category_fraction,
+            tuning_sample_size=self.tuning_sample_size,
+            positive_label=self.positive_label,
+            woe_clip=self.woe_clip,
             n_jobs=self.n_jobs,
             random_state=self.random_state,
         )
