@@ -41,6 +41,7 @@ def test_binary_mixed_data_is_finite_and_grouped():
     diagnostics = encoder.feature_diagnostics()
     assert set(diagnostics["kind"]) == {"numerical", "categorical"}
     assert diagnostics.loc[diagnostics.feature == "age", "missing_bin"].item()
+    assert "oof_predictive_gain" in diagnostics.columns
 
 
 def test_unseen_categories_and_new_missing_values_are_neutral_and_finite():
@@ -76,8 +77,40 @@ def test_high_cardinality_identifier_does_not_get_in_sample_perfect_encoding():
         random_state=9,
     )
     transformed = encoder.fit_transform(X, y)
+    diagnostics = encoder.feature_diagnostics().iloc[0]
 
     assert np.allclose(transformed[:, 0], 0.0)
+    assert diagnostics["quality"] == pytest.approx(0.0)
+    assert diagnostics["oof_predictive_gain"] == pytest.approx(0.0)
+    assert diagnostics["information_value"] > 0.0
+
+
+def test_degenerate_target_falls_back_to_target_free_preprocessing():
+    X, _ = _binary_frame(n=80)
+    y = np.zeros(len(X), dtype=int)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1)
+
+    with pytest.warns(RuntimeWarning, match="falling back to target-free"):
+        transformed = encoder.fit_transform(X, y)
+
+    assert encoder.mode_ == "unsupervised"
+    assert encoder.requested_mode_ == "woe"
+    assert "one observed class" in encoder.fallback_reason_
+    assert np.isfinite(transformed).all()
+
+
+def test_rare_event_that_cannot_be_cross_fitted_falls_back_safely():
+    X, _ = _binary_frame(n=80)
+    y = np.zeros(len(X), dtype=int)
+    y[0] = 1
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1)
+
+    with pytest.warns(RuntimeWarning, match="falling back to target-free"):
+        transformed = encoder.fit_transform(X, y)
+
+    assert encoder.mode_ == "unsupervised"
+    assert "fewer than two observations" in encoder.fallback_reason_
+    assert np.isfinite(transformed).all()
 
 
 def test_multiclass_expands_each_feature_and_tracks_groups():

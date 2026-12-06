@@ -27,7 +27,7 @@ For binary risk targets with labels other than `0/1`, set the event explicitly, 
 | Binary classification | Cross-fitted, regularized WOE |
 | Multiclass classification | Cross-fitted one-vs-rest WOE vector |
 | Regression | Cross-fitted smoothed target mean |
-| No target | Robust numeric scaling plus log-frequency categorical encoding |
+| No target or target unsuitable for safe cross-fitting | Robust numeric scaling plus log-frequency categorical encoding |
 
 Numerical variables are quantile-binned before supervised encoding. Missing values are explicit bins whenever observed during training. Categorical missing values are explicit levels. Rare levels are grouped, unseen levels receive a neutral/prior encoding, and integer columns with very low cardinality can be detected as categorical automatically.
 
@@ -41,7 +41,9 @@ Consequently, this is intentional:
 encoder.fit_transform(X, y) != encoder.fit(X, y).transform(X)
 ```
 
-The same behavior is used by modern leakage-resistant target encoders. Keep `VarClusACE` inside the model pipeline so every external cross-validation split refits the complete preprocessing and selection procedure.
+Keep `VarClusACE` inside the model pipeline so every external cross-validation split refits the complete preprocessing and selection procedure.
+
+Predictive ranking also uses fold-excluded performance. Full-sample information value remains available as a diagnostic, but it does not cause a random high-cardinality identifier to be selected.
 
 ## Direct preprocessing
 
@@ -55,6 +57,8 @@ X_test_encoded = encoder.transform(X_test)
 print(encoder.get_feature_names_out())
 print(encoder.feature_diagnostics())
 ```
+
+If a target has one class, no variation, or too few observations in a class to cross-fit safely, the default encoder warns and continues with target-free preprocessing. The reason is available in `encoder.fallback_reason_`.
 
 ## Selection with native categorical models
 
@@ -76,9 +80,9 @@ The expensive part of cross-fitting is not repeated model fitting. The encoder a
 
 ```python
 selector = VarClusACE(
-    optimization="auto",  # fast budget for large n × p
-    n_jobs=-1,             # independent features in parallel
-    quality="balanced",   # fast | balanced | exact clustering refinement
+    optimization="auto",
+    n_jobs=-1,
+    quality="balanced",
 )
 ```
 
@@ -95,7 +99,7 @@ selector.cluster_summary()
 selector.feature_diagnostics()
 ```
 
-The variable-level diagnostics contain the cluster, own-cluster R², nearest-cluster R², R² ratio, predictive quality, combined selection score, and selected flag.
+The preprocessing diagnostics separate leakage-resistant out-of-fold predictive gain from descriptive metrics such as information value. The variable-level diagnostics contain the cluster, own-cluster R², nearest-cluster R², R² ratio, predictive quality, combined selection score, and selected flag.
 
 ## Installation from source
 
@@ -108,20 +112,21 @@ pytest -q
 
 ## Status
 
-Current version: `0.2.0-alpha.1`.
+Current version: `0.2.0-alpha.2`.
 
 Implemented:
 
 - mixed numerical/categorical/datetime inputs;
 - explicit missing and unknown handling;
 - binary WOE, multiclass WOE, regression target means, and target-free fallback;
-- leakage-resistant `fit_transform`;
+- leakage-resistant `fit_transform` and leakage-resistant predictive ranking;
+- safe fallback for degenerate or ultra-rare targets;
 - automatic bin-count and smoothing budgets;
 - parallel per-feature preprocessing;
 - mixed-data variable clustering at original-feature level;
 - encoded or original-column output;
 - scikit-learn pipelines and cloning;
-- tests for binary, multiclass, regression, missing, unseen levels, high cardinality, and pipeline execution.
+- tests for binary, multiclass, regression, missing, unseen levels, high cardinality, degenerate targets, and pipeline execution.
 
 The preprocessing layer is currently the validated Python reference implementation. The Rust kernel work will port the sufficient-statistics aggregation and bin assignment first because those are the dominant preprocessing kernels and are directly parallelizable.
 

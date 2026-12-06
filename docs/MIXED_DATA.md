@@ -9,7 +9,7 @@ The library does not force literal WOE on every target type. WOE is defined natu
 1. Binary target: regularized WOE.
 2. Multiclass target: one-vs-rest WOE, one encoded column per class and original feature.
 3. Continuous target: regularized target mean.
-4. No target: robust numeric scaling and categorical log frequency.
+4. No target, constant target, or a target too sparse for safe cross-fitting: robust numeric scaling and categorical log frequency.
 
 The clustering layer still operates on one logical object per original feature. When an original variable generates several encoded columns, the layer reduces that local block to its first standardized component for clustering. Once an original feature is selected, all of its encoded columns are passed to the downstream estimator.
 
@@ -44,6 +44,12 @@ This produces exact fold-excluded counts without repeating bin discovery or scan
 
 Numeric bin boundaries are target-independent quantiles. This avoids target leakage through the split points. The number of bins and smoothing strength are selected using out-of-fold predictive loss with a small complexity penalty.
 
+## Selection quality versus descriptive IV
+
+Information value is retained as a descriptive credit-risk diagnostic, but it is not used as the predictive ranking signal. Full-sample IV can be very large for identifiers or rare categories even when they have no out-of-sample value.
+
+The selector therefore ranks supervised representations by fold-excluded predictive gain relative to a fold-excluded prior-only baseline. A random near-unique identifier receives zero predictive gain even if its in-sample IV is large. The same principle is applied to multiclass cross-entropy and regression mean-squared error.
+
 ## Missing values
 
 - Numerical supervised mode: missing is a separate bin when observed in training.
@@ -65,6 +71,10 @@ The default procedure is:
 5. estimate regularized fold-excluded WOE or target means.
 
 This is O(n) after factorization and does not create a wide one-hot matrix.
+
+## Degenerate and very sparse targets
+
+Cross-fitted target encoding is not statistically defined when the target has no variation or a class occurs fewer than twice. The default behavior is to emit a warning and fall back to target-free preprocessing rather than fail or leak the target. The fitted encoder records `requested_mode_`, `mode_`, and `fallback_reason_`.
 
 ## When to return original variables
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
+import warnings
+
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
@@ -20,58 +22,184 @@ class _FitMixin:
         self.feature_names_in_ = np.asarray(frame.columns, dtype=object)
         self.output_dtype_ = np.dtype(self.output_dtype)
         self._rng_ = np.random.default_rng(self.random_state)
+
         target = self._prepare_target(y, len(frame))
-        self.mode_ = target['mode']
-        self.target_type_ = target['target_type']
-        self.classes_ = target.get('classes')
-        target_values = target.get('values')
-        fold_ids = self._make_fold_ids(target_values, target['target_type'], len(frame))
+        target = self._fallback_if_cross_fitting_is_not_viable(target, len(frame))
+        self.mode_ = target["mode"]
+        self.requested_mode_ = target.get("requested_mode", target["mode"])
+        self.fallback_reason_ = target.get("fallback_reason")
+        self.target_type_ = target["target_type"]
+        self.classes_ = target.get("classes")
+        target_values = target.get("values")
+        fold_ids = self._make_fold_ids(target_values, target["target_type"], len(frame))
         self.n_folds_ = int(fold_ids.max() + 1) if fold_ids is not None else 0
+
         feature_kinds = self._infer_feature_kinds(frame)
         self.feature_kinds_ = feature_kinds
         self.optimization_ = self._resolve_optimization(len(frame), frame.shape[1])
-        tasks = [delayed(self._fit_feature)(frame[name], name, feature_kinds[name], target_values, fold_ids, target, return_oof) for name in frame.columns]
-        results = Parallel(n_jobs=self.n_jobs, prefer='threads')(tasks)
+        tasks = [
+            delayed(self._fit_feature)(
+                frame[name],
+                name,
+                feature_kinds[name],
+                target_values,
+                fold_ids,
+                target,
+                return_oof,
+            )
+            for name in frame.columns
+        ]
+        results = Parallel(n_jobs=self.n_jobs, prefer="threads")(tasks)
         self.feature_states_ = [item[0] for item in results]
-        self.feature_names_out_ = np.asarray([name for state in self.feature_states_ for name in state.output_names], dtype=object)
-        self.feature_groups_ = np.asarray([idx for idx, state in enumerate(self.feature_states_) for _ in state.output_names], dtype=np.int64)
-        self.original_feature_quality_ = np.asarray([state.quality for state in self.feature_states_], dtype=np.float64)
-        self.best_params_ = {'mode': self.mode_, 'optimization': self.optimization_, 'cv': self.n_folds_, 'features': {state.name: {'kind': state.kind, 'n_bins': state.n_bins, 'smoothing': state.smoothing, 'mode': state.mode} for state in self.feature_states_}}
+        self.feature_names_out_ = np.asarray(
+            [name for state in self.feature_states_ for name in state.output_names],
+            dtype=object,
+        )
+        self.feature_groups_ = np.asarray(
+            [idx for idx, state in enumerate(self.feature_states_) for _ in state.output_names],
+            dtype=np.int64,
+        )
+        self.original_feature_quality_ = np.asarray(
+            [state.quality for state in self.feature_states_],
+            dtype=np.float64,
+        )
+        self.best_params_ = {
+            "mode": self.mode_,
+            "requested_mode": self.requested_mode_,
+            "fallback_reason": self.fallback_reason_,
+            "optimization": self.optimization_,
+            "cv": self.n_folds_,
+            "features": {
+                state.name: {
+                    "kind": state.kind,
+                    "n_bins": state.n_bins,
+                    "smoothing": state.smoothing,
+                    "mode": state.mode,
+                }
+                for state in self.feature_states_
+            },
+        }
         blocks = [item[1] for item in results]
         if not blocks:
             return np.empty((len(frame), 0), dtype=self.output_dtype_)
         return np.column_stack(blocks).astype(self.output_dtype_, copy=False)
 
-    def _fit_feature(self, series: pd.Series, name: str, kind: str, y: np.ndarray | None, fold_ids: np.ndarray | None, target: dict[str, Any], return_oof: bool) -> tuple[_FeatureState, np.ndarray]:
-        if self.mode_ == 'unsupervised':
+    def _fallback_if_cross_fitting_is_not_viable(
+        self,
+        target: dict[str, Any],
+        n_samples: int,
+    ) -> dict[str, Any]:
+        if target["mode"] == "unsupervised":
+            return target
+
+        values = target.get("values")
+        target_type = target["target_type"]
+        reason: str | None = None
+        if values is None or n_samples < 2:
+            reason = "fewer than two usable target observations are available"
+        elif target_type in {"binary", "multiclass"}:
+            _, counts = np.unique(values, return_counts=True)
+            if counts.size < 2:
+                reason = "the target contains only one observed class"
+            elif int(counts.min()) < 2:
+                reason = "the least frequent class has fewer than two observations"
+        elif target_type == "continuous":
+            if not np.isfinite(np.asarray(values, dtype=np.float64)).all():
+                reason = "the continuous target contains non-finite values"
+            elif float(np.var(values)) <= _EPS:
+                reason = "the continuous target has no variation"
+
+        if reason is None:
+            return target
+
+        warnings.warn(
+            "Supervised encoding cannot be cross-fitted safely because "
+            f"{reason}; falling back to target-free preprocessing.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+        fallback = dict(target)
+        fallback["requested_mode"] = target["mode"]
+        fallback["mode"] = "unsupervised"
+        fallback["values"] = None
+        fallback["fallback_reason"] = reason
+        return fallback
+
+    def _fit_feature(
+        self,
+        series: pd.Series,
+        name: str,
+        kind: str,
+        y: np.ndarray | None,
+        fold_ids: np.ndarray | None,
+        target: dict[str, Any],
+        return_oof: bool,
+    ) -> tuple[_FeatureState, np.ndarray]:
+        if self.mode_ == "unsupervised":
             return self._fit_unsupervised_feature(series, name, kind)
         if y is None or fold_ids is None:
-            raise RuntimeError('Supervised encoding requires a target and fold assignments.')
-        if kind in {'numerical', 'datetime'}:
+            raise RuntimeError("Supervised encoding requires a target and fold assignments.")
+
+        if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
             candidate_bins = self._candidate_bin_counts(values)
             best: tuple[float, _FeatureState, np.ndarray] | None = None
             for n_bins in candidate_bins:
-                codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(values, n_bins)
-                state, oof, objective = self._fit_codes(codes, actual_bins, name, kind, y, fold_ids, target, edges=edges, category_to_bin=None, missing_bin_index=missing_bin_index)
+                codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(
+                    values,
+                    n_bins,
+                )
+                state, oof, objective = self._fit_codes(
+                    codes,
+                    actual_bins,
+                    name,
+                    kind,
+                    y,
+                    fold_ids,
+                    target,
+                    edges=edges,
+                    category_to_bin=None,
+                    missing_bin_index=missing_bin_index,
+                )
                 objective += 0.0002 * actual_bins
                 if best is None or objective < best[0]:
                     best = (objective, state, oof)
             assert best is not None
-            state, oof = (best[1], best[2])
+            state, oof = best[1], best[2]
         else:
             codes, mapping, actual_bins = self._make_categorical_codes(series)
-            state, oof, _ = self._fit_codes(codes, actual_bins, name, kind, y, fold_ids, target, edges=None, category_to_bin=mapping, missing_bin_index=None)
-        if return_oof:
-            return (state, oof)
-        return (state, self._transform_feature(series, state))
+            state, oof, _ = self._fit_codes(
+                codes,
+                actual_bins,
+                name,
+                kind,
+                y,
+                fold_ids,
+                target,
+                edges=None,
+                category_to_bin=mapping,
+                missing_bin_index=None,
+            )
 
-    def _fit_unsupervised_feature(self, series: pd.Series, name: str, kind: str) -> tuple[_FeatureState, np.ndarray]:
-        if kind in {'numerical', 'datetime'}:
+        if return_oof:
+            return state, oof
+        return state, self._transform_feature(series, state)
+
+    def _fit_unsupervised_feature(
+        self,
+        series: pd.Series,
+        name: str,
+        kind: str,
+    ) -> tuple[_FeatureState, np.ndarray]:
+        if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
             finite = values[np.isfinite(values)]
             median = float(np.median(finite)) if finite.size else 0.0
-            q25, q75 = np.quantile(finite, [0.25, 0.75]) if finite.size else np.asarray([0.0, 1.0])
+            q25, q75 = (
+                np.quantile(finite, [0.25, 0.75])
+                if finite.size
+                else np.asarray([0.0, 1.0])
+            )
             scale = float(q75 - q25)
             if not np.isfinite(scale) or scale <= _EPS:
                 scale = float(np.std(finite)) if finite.size else 1.0
@@ -81,19 +209,46 @@ class _FitMixin:
             transformed = (np.where(missing, median, values) - median) / scale
             add_indicator = self._resolve_missing_indicator(missing.any())
             blocks = [transformed]
-            names = [f'{name}__robust']
+            names = [f"{name}__robust"]
             if add_indicator:
                 blocks.append(missing.astype(np.float64))
-                names.append(f'{name}__missing')
+                names.append(f"{name}__missing")
             output = np.column_stack(blocks)
             quality = float(np.var(transformed))
-            state = _FeatureState(name=name, kind=kind, mode='robust', n_bins=1, output_names=tuple(names), quality=quality, smoothing=0.0, median=median, scale=scale, add_missing_indicator=add_indicator, diagnostics={'missing_rate': float(missing.mean())})
-            return (state, output)
+            state = _FeatureState(
+                name=name,
+                kind=kind,
+                mode="robust",
+                n_bins=1,
+                output_names=tuple(names),
+                quality=quality,
+                smoothing=0.0,
+                median=median,
+                scale=scale,
+                add_missing_indicator=add_indicator,
+                diagnostics={"missing_rate": float(missing.mean())},
+            )
+            return state, output
+
         codes, mapping, n_bins = self._make_categorical_codes(series)
         counts = np.bincount(codes, minlength=n_bins).astype(np.float64)
         frequencies = (counts + 1.0) / (counts.sum() + n_bins)
         log_frequency = np.log(frequencies)
         output = log_frequency[codes][:, None]
-        entropy = -float(np.sum(frequencies * np.log(np.clip(frequencies, _EPS, 1.0))))
-        state = _FeatureState(name=name, kind='categorical', mode='frequency', n_bins=n_bins, output_names=(f'{name}__log_frequency',), quality=entropy, smoothing=1.0, category_to_bin=mapping, full_encoding=log_frequency, unknown_encoding=np.asarray([np.log(1.0 / (counts.sum() + n_bins))]), diagnostics={'missing_bin': _MISSING in mapping})
-        return (state, output)
+        entropy = -float(
+            np.sum(frequencies * np.log(np.clip(frequencies, _EPS, 1.0)))
+        )
+        state = _FeatureState(
+            name=name,
+            kind="categorical",
+            mode="frequency",
+            n_bins=n_bins,
+            output_names=(f"{name}__log_frequency",),
+            quality=entropy,
+            smoothing=1.0,
+            category_to_bin=mapping,
+            full_encoding=log_frequency,
+            unknown_encoding=np.asarray([np.log(1.0 / (counts.sum() + n_bins))]),
+            diagnostics={"missing_bin": _MISSING in mapping},
+        )
+        return state, output

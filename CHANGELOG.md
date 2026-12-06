@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-alpha.2 — 2026-12-06
+
+- Changed supervised feature quality to fold-excluded predictive gain instead of full-sample IV or mutual information.
+- Retained information value and mutual information as descriptive diagnostics.
+- Added safe target-free fallback for constant targets, single-class targets, and classes too rare for cross-fitting.
+- Added regression tests for identifier leakage and degenerate targets.
+
 ## 0.2.0-alpha.1 — 2026-12-06
 
 - Added automatic mixed numerical, categorical, boolean, datetime, and missing-value handling.
