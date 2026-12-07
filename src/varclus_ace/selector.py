@@ -22,6 +22,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     for ordinary scikit-learn estimators. ``output='original'`` uses the encoded
     representation only for selection and returns the selected raw columns,
     which is useful for estimators with native categorical handling.
+
+    Default execution is intentionally adaptive: mixed-data encoding, safe
+    feature screening, clustering effort, predictive weighting, and the number
+    of representatives retained per cluster are resolved from the training data.
     """
 
     def __init__(
@@ -36,7 +40,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         max_clusters: int | None = None,
         representatives_per_cluster: int | str = "auto",
         supervised_weight: float | str = "auto",
-        quality: str = "balanced",
+        quality: str = "auto",
+        screening: str = "auto",
         output: str = "encoded",
         categorical_features: list[str | int] | None = None,
         numerical_features: list[str | int] | None = None,
@@ -61,6 +66,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.representatives_per_cluster = representatives_per_cluster
         self.supervised_weight = supervised_weight
         self.quality = quality
+        self.screening = screening
         self.output = output
         self.categorical_features = categorical_features
         self.numerical_features = numerical_features
@@ -133,21 +139,39 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         encoded = self.preprocessor_.fit_transform(X, y)
         self.n_features_in_ = self.preprocessor_.n_features_in_
         self.feature_names_in_ = self.preprocessor_.feature_names_in_.copy()
+        self.input_profile_ = self._profile_input(X)
 
         representative_matrix = self._collapse_groups(
             encoded,
             self.preprocessor_.feature_groups_,
             self.n_features_in_,
         )
-        threshold = 1.0 if self.max_second_eigenvalue == "auto" else float(
-            self.max_second_eigenvalue
+        self.feature_status_ = self._screen_features(representative_matrix)
+        self.active_feature_indices_ = np.flatnonzero(
+            np.isin(self.feature_status_, ["active", "fallback"])
+        ).astype(np.int64)
+        self.active_features_ = self.feature_names_in_[self.active_feature_indices_]
+        self.dropped_feature_indices_ = np.flatnonzero(
+            ~np.isin(self.feature_status_, ["active", "fallback"])
+        ).astype(np.int64)
+        self.dropped_features_ = self.feature_names_in_[self.dropped_feature_indices_]
+
+        self.quality_ = self._resolve_quality(len(self.active_feature_indices_))
+        threshold = (
+            1.0
+            if self.max_second_eigenvalue == "auto"
+            else float(self.max_second_eigenvalue)
         )
-        self.cluster_model_: ClusterModel = cluster_variables(
-            representative_matrix,
+        local_model = cluster_variables(
+            representative_matrix[:, self.active_feature_indices_],
             max_second_eigenvalue=threshold,
             max_clusters=self.max_clusters,
-            quality=self.quality,
-            feature_names=list(self.feature_names_in_),
+            quality=self.quality_,
+            feature_names=list(self.active_features_),
+        )
+        self.cluster_model_ = self._remap_cluster_model(
+            local_model,
+            self.active_feature_indices_,
         )
         self._select_representatives(y)
 
@@ -159,35 +183,178 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             return output
         return self
 
+    def _profile_input(self, X: Any) -> pd.DataFrame:
+        if isinstance(X, pd.DataFrame):
+            frame = X.loc[:, list(self.feature_names_in_)]
+        else:
+            array = np.asarray(X)
+            frame = pd.DataFrame(array, columns=list(self.feature_names_in_))
+
+        rows: list[dict[str, Any]] = []
+        for feature_index, name in enumerate(self.feature_names_in_):
+            series = frame[name]
+            kind = self.preprocessor_.feature_kinds_[name]
+            if kind == "datetime":
+                converted = pd.to_datetime(series, errors="coerce")
+                missing = converted.isna().to_numpy()
+                n_unique = int(converted[~missing].nunique(dropna=True))
+            elif kind == "numerical":
+                values = pd.to_numeric(series, errors="coerce").to_numpy(
+                    dtype=np.float64
+                )
+                missing = ~np.isfinite(values)
+                observed = values[~missing]
+                n_unique = int(np.unique(observed).size) if observed.size else 0
+            else:
+                missing = series.isna().to_numpy()
+                observed = series.loc[~missing].astype("string")
+                n_unique = int(observed.nunique(dropna=True))
+
+            n_missing = int(missing.sum())
+            n_observed = int(len(series) - n_missing)
+            rows.append(
+                {
+                    "feature_index": feature_index,
+                    "feature": name,
+                    "input_kind": kind,
+                    "input_dtype": str(series.dtype),
+                    "n_unique": n_unique,
+                    "unique_ratio": float(n_unique / max(n_observed, 1)),
+                    "missing_rate": float(n_missing / max(len(series), 1)),
+                    "constant": bool(n_unique <= 1),
+                    "all_missing": bool(n_observed == 0),
+                }
+            )
+        return pd.DataFrame(rows)
+
+    def _screen_features(self, representative_matrix: np.ndarray) -> np.ndarray:
+        n_features = self.n_features_in_
+        status = np.full(n_features, "active", dtype=object)
+        if self.screening == "none" or n_features == 0:
+            self.screening_summary_ = {"active": int(n_features)}
+            return status
+
+        quality = np.nan_to_num(
+            self.preprocessor_.original_feature_quality_,
+            nan=0.0,
+            posinf=0.0,
+            neginf=0.0,
+        )
+        variances = np.var(np.asarray(representative_matrix, dtype=np.float64), axis=0)
+        supervised = self.preprocessor_.mode_ != "unsupervised"
+
+        for row in self.input_profile_.itertuples(index=False):
+            idx = int(row.feature_index)
+            if bool(row.all_missing):
+                status[idx] = "all_missing"
+                continue
+            if (
+                supervised
+                and row.input_kind == "categorical"
+                and int(row.n_unique) >= 50
+                and float(row.unique_ratio) >= 0.95
+                and float(quality[idx]) <= 0.001
+            ):
+                status[idx] = "identifier_like"
+                continue
+            if bool(row.constant) or float(variances[idx]) <= 1e-12:
+                status[idx] = "constant"
+
+        if not np.isin(status, ["active", "fallback"]).any() and n_features:
+            candidates = np.flatnonzero(status != "all_missing")
+            if candidates.size == 0:
+                fallback = 0
+            else:
+                fallback = int(candidates[np.argmax(quality[candidates])])
+            status[fallback] = "fallback"
+
+        counts = pd.Series(status, dtype="object").value_counts().to_dict()
+        self.screening_summary_ = {str(key): int(value) for key, value in counts.items()}
+        return status
+
+    def _remap_cluster_model(
+        self,
+        model: ClusterModel,
+        active_indices: np.ndarray,
+    ) -> ClusterModel:
+        table = model.feature_table.copy()
+        if not table.empty:
+            local_indices = table["feature_index"].to_numpy(dtype=np.int64)
+            original_indices = active_indices[local_indices]
+            table["feature_index"] = original_indices
+            table["feature"] = self.feature_names_in_[original_indices]
+            table = table.sort_values("feature_index").reset_index(drop=True)
+        clusters = [
+            [int(active_indices[local_index]) for local_index in cluster]
+            for cluster in model.clusters
+        ]
+        return ClusterModel(
+            clusters=clusters,
+            correlation=model.correlation,
+            feature_table=table,
+            cluster_table=model.cluster_table.copy(),
+        )
+
     def _select_representatives(self, y: Any | None) -> None:
         table = self.cluster_model_.feature_table.copy()
-        quality = self.preprocessor_.original_feature_quality_.copy()
-        if np.allclose(quality, quality[0] if quality.size else 0.0):
-            quality_rank = np.zeros_like(quality)
+        quality = np.nan_to_num(
+            self.preprocessor_.original_feature_quality_,
+            nan=0.0,
+            posinf=0.0,
+            neginf=0.0,
+        )
+        predictive_rank, predictive_score, signal_strength = self._predictive_scores(
+            quality
+        )
+        weight = self._resolve_supervised_weight(y, signal_strength)
+
+        if not table.empty:
+            indices = table["feature_index"].to_numpy(dtype=int)
+            table["predictive_quality"] = quality[indices]
+            table["predictive_rank"] = predictive_rank[indices]
+            table["predictive_score"] = predictive_score[indices]
+            structural = 1.0 / (1.0 + table["rs_ratio"].to_numpy(dtype=float))
+            table["structural_score"] = structural
+            table["selection_score"] = (
+                (1.0 - weight) * structural
+                + weight * table["predictive_score"].to_numpy(dtype=float)
+            )
         else:
-            order = np.argsort(np.argsort(quality))
-            quality_rank = order / max(len(order) - 1, 1)
+            table["predictive_quality"] = pd.Series(dtype=float)
+            table["predictive_rank"] = pd.Series(dtype=float)
+            table["predictive_score"] = pd.Series(dtype=float)
+            table["structural_score"] = pd.Series(dtype=float)
+            table["selection_score"] = pd.Series(dtype=float)
 
-        weight = self._resolve_supervised_weight(y)
-        table["predictive_quality"] = quality[table["feature_index"].to_numpy(dtype=int)]
-        table["predictive_rank"] = quality_rank[table["feature_index"].to_numpy(dtype=int)]
-        structural = 1.0 / (1.0 + table["rs_ratio"].to_numpy(dtype=float))
-        table["selection_score"] = (1.0 - weight) * structural + weight * table[
-            "predictive_rank"
-        ].to_numpy(dtype=float)
-
-        reps = self._resolve_representatives_per_cluster()
         selected: list[int] = []
-        for _, group in table.groupby("cluster", sort=True):
+        representatives: dict[int, int] = {}
+        for cluster_id, group in table.groupby("cluster", sort=True):
+            cluster_id = int(cluster_id)
+            n_keep = self._resolve_representatives_for_cluster(cluster_id, group)
+            representatives[cluster_id] = n_keep
             chosen = group.sort_values(
                 ["selection_score", "rs_ratio", "feature_index"],
                 ascending=[False, True, True],
-            ).head(reps)
+            ).head(n_keep)
             selected.extend(chosen["feature_index"].astype(int).tolist())
-        selected = sorted(set(selected))
-        if not selected and self.n_features_in_:
-            selected = [int(table.sort_values("rs_ratio").iloc[0]["feature_index"])]
 
+        selected = sorted(set(selected))
+        if not selected and self.active_feature_indices_.size:
+            if table.empty:
+                selected = [int(self.active_feature_indices_[0])]
+            else:
+                selected = [
+                    int(
+                        table.sort_values(
+                            ["selection_score", "rs_ratio"],
+                            ascending=[False, True],
+                        ).iloc[0]["feature_index"]
+                    )
+                ]
+
+        self.representatives_per_cluster_ = representatives
+        self.signal_strength_ = float(signal_strength)
+        self.supervised_weight_ = float(weight)
         self.selected_feature_indices_ = np.asarray(selected, dtype=np.int64)
         self.selected_features_ = self.feature_names_in_[self.selected_feature_indices_]
         self.support_mask_ = np.zeros(self.n_features_in_, dtype=bool)
@@ -204,30 +371,142 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             if self.output == "original"
             else self.selected_encoded_features_.copy()
         )
+
+        table["status"] = [
+            self.feature_status_[int(index)]
+            for index in table["feature_index"].to_numpy(dtype=int)
+        ]
+        table["eligible"] = True
         table["selected"] = table["feature_index"].isin(selected)
-        self.feature_diagnostics_ = table.sort_values(
-            ["cluster", "selected", "selection_score"],
-            ascending=[True, False, False],
+
+        rejected_indices = self.dropped_feature_indices_
+        rejected = pd.DataFrame(
+            {
+                "feature_index": rejected_indices,
+                "feature": self.feature_names_in_[rejected_indices],
+                "cluster": -1,
+                "rs_own": np.nan,
+                "rs_nearest": np.nan,
+                "rs_ratio": np.nan,
+                "component_loading": 0.0,
+                "predictive_quality": quality[rejected_indices],
+                "predictive_rank": predictive_rank[rejected_indices],
+                "predictive_score": predictive_score[rejected_indices],
+                "structural_score": 0.0,
+                "selection_score": 0.0,
+                "status": self.feature_status_[rejected_indices],
+                "eligible": False,
+                "selected": False,
+            }
+        )
+        diagnostics = pd.concat([table, rejected], ignore_index=True, sort=False)
+
+        profile = self.input_profile_.copy()
+        preprocessor_diagnostics = self.preprocessor_.feature_diagnostics().rename(
+            columns={"quality": "preprocessing_quality"}
+        )
+        diagnostics = diagnostics.merge(
+            profile,
+            on=["feature_index", "feature"],
+            how="left",
+        )
+        diagnostics = diagnostics.merge(
+            preprocessor_diagnostics,
+            on="feature",
+            how="left",
+            suffixes=("", "_encoding"),
+        )
+        self.feature_diagnostics_ = diagnostics.sort_values(
+            ["eligible", "cluster", "selected", "selection_score", "feature_index"],
+            ascending=[False, True, False, False, True],
         ).reset_index(drop=True)
+
+        cluster_summary = self.cluster_model_.cluster_table.copy()
+        if not cluster_summary.empty:
+            cluster_summary["n_selected"] = (
+                cluster_summary["cluster"]
+                .map(representatives)
+                .fillna(0)
+                .astype(int)
+            )
+        self.cluster_model_.cluster_table = cluster_summary
+
+        threshold = (
+            1.0
+            if self.max_second_eigenvalue == "auto"
+            else float(self.max_second_eigenvalue)
+        )
         self.best_params_ = {
             "encoding": self.preprocessor_.mode_,
             "optimization": self.preprocessor_.optimization_,
-            "max_second_eigenvalue": 1.0
-            if self.max_second_eigenvalue == "auto"
-            else float(self.max_second_eigenvalue),
-            "representatives_per_cluster": reps,
+            "quality": self.quality_,
+            "screening": self.screening,
+            "max_second_eigenvalue": threshold,
+            "representatives_per_cluster": representatives,
             "supervised_weight": weight,
+            "signal_strength": signal_strength,
         }
         self.diagnostics_ = {
             "n_input_features": int(self.n_features_in_),
+            "n_active_features": int(len(self.active_feature_indices_)),
+            "n_screened_features": int(len(self.dropped_feature_indices_)),
+            "screening_summary": self.screening_summary_.copy(),
             "n_encoded_features": int(len(encoded_names)),
             "n_clusters": int(len(self.cluster_model_.clusters)),
             "n_selected_original_features": int(len(self.selected_feature_indices_)),
             "n_selected_encoded_features": int(len(self.selected_encoded_indices_)),
             "target_type": self.preprocessor_.target_type_,
             "encoding_mode": self.preprocessor_.mode_,
+            "quality": self.quality_,
             "output": self.output,
         }
+
+    def _predictive_scores(
+        self,
+        quality: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, float]:
+        quality = np.asarray(quality, dtype=np.float64)
+        zeros = np.zeros_like(quality)
+        if quality.size == 0 or self.preprocessor_.mode_ == "unsupervised":
+            return zeros, zeros, 0.0
+
+        positive = quality[quality > 1e-9]
+        if positive.size == 0:
+            return zeros, zeros, 0.0
+
+        reference_gain = float(np.quantile(positive, 0.75))
+        signal_strength = float(np.clip(reference_gain / 0.05, 0.0, 1.0))
+        ranks = pd.Series(quality).rank(method="average", pct=True).to_numpy(dtype=float)
+        ranks = np.where(quality > 0.0, ranks, 0.0)
+        return ranks, ranks * signal_strength, signal_strength
+
+    def _resolve_quality(self, n_features: int) -> str:
+        if self.quality != "auto":
+            return self.quality
+        return "balanced" if n_features <= 256 else "fast"
+
+    def _resolve_representatives_for_cluster(
+        self,
+        cluster_id: int,
+        group: pd.DataFrame,
+    ) -> int:
+        if self.representatives_per_cluster != "auto":
+            return min(int(self.representatives_per_cluster), len(group))
+        if len(group) <= 1:
+            return 1
+
+        row = self.cluster_model_.cluster_table.loc[
+            self.cluster_model_.cluster_table["cluster"] == cluster_id
+        ]
+        if row.empty:
+            return 1
+        eigenvalue_2 = float(row.iloc[0]["eigenvalue_2"])
+        variance_proportion = float(row.iloc[0]["variance_proportion"])
+        if eigenvalue_2 >= 0.75 or (
+            len(group) >= 5 and variance_proportion < 0.60
+        ):
+            return min(2, len(group))
+        return 1
 
     @staticmethod
     def _collapse_groups(
@@ -250,7 +529,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             except np.linalg.LinAlgError:
                 score = standardized.mean(axis=1)
             columns.append(score)
-        return np.column_stack(columns) if columns else np.empty((encoded.shape[0], 0))
+        return (
+            np.column_stack(columns)
+            if columns
+            else np.empty((encoded.shape[0], 0))
+        )
 
     def _select_original(self, X: Any) -> Any:
         if isinstance(X, pd.DataFrame):
@@ -271,26 +554,50 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             )
         return array[:, self.selected_feature_indices_]
 
-    def _resolve_supervised_weight(self, y: Any | None) -> float:
-        if self.supervised_weight == "auto":
-            return 0.0 if y is None else 0.35
-        value = float(self.supervised_weight)
-        if not 0.0 <= value <= 1.0:
-            raise ValueError("supervised_weight must be in [0, 1] or 'auto'.")
-        return value
-
-    def _resolve_representatives_per_cluster(self) -> int:
-        if self.representatives_per_cluster == "auto":
-            return 1
-        value = int(self.representatives_per_cluster)
-        if value < 1:
-            raise ValueError("representatives_per_cluster must be positive or 'auto'.")
-        return value
+    def _resolve_supervised_weight(
+        self,
+        y: Any | None,
+        signal_strength: float,
+    ) -> float:
+        if self.supervised_weight != "auto":
+            value = float(self.supervised_weight)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError("supervised_weight must be in [0, 1] or 'auto'.")
+            return value
+        if (
+            y is None
+            or self.preprocessor_.mode_ == "unsupervised"
+            or signal_strength <= 0.0
+        ):
+            return 0.0
+        return float(0.35 + 0.30 * signal_strength)
 
     def _validate_params(self) -> None:
         if self.output not in {"encoded", "original"}:
             raise ValueError("output must be 'encoded' or 'original'.")
-        if self.quality not in {"fast", "balanced", "exact"}:
-            raise ValueError("quality must be 'fast', 'balanced', or 'exact'.")
-        if self.max_second_eigenvalue != "auto" and float(self.max_second_eigenvalue) <= 0:
-            raise ValueError("max_second_eigenvalue must be positive or 'auto'.")
+        if self.quality not in {"auto", "fast", "balanced", "exact"}:
+            raise ValueError(
+                "quality must be 'auto', 'fast', 'balanced', or 'exact'."
+            )
+        if self.screening not in {"auto", "none"}:
+            raise ValueError("screening must be 'auto' or 'none'.")
+        if (
+            self.max_second_eigenvalue != "auto"
+            and float(self.max_second_eigenvalue) <= 0
+        ):
+            raise ValueError(
+                "max_second_eigenvalue must be positive or 'auto'."
+            )
+        if self.max_clusters is not None and int(self.max_clusters) < 1:
+            raise ValueError("max_clusters must be positive or None.")
+        if self.representatives_per_cluster != "auto":
+            if int(self.representatives_per_cluster) < 1:
+                raise ValueError(
+                    "representatives_per_cluster must be positive or 'auto'."
+                )
+        if self.supervised_weight != "auto":
+            value = float(self.supervised_weight)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(
+                    "supervised_weight must be in [0, 1] or 'auto'."
+                )

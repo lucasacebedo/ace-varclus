@@ -1,8 +1,8 @@
 # varclus-ace
 
-`varclus-ace` is a mixed-type variable-clustering and feature-preselection transformer for tabular machine-learning pipelines. It accepts numerical, categorical, boolean, datetime, and missing values directly.
+`varclus-ace` is a mixed-type variable-clustering and automatic feature-preselection transformer for tabular machine-learning pipelines. It accepts numerical, categorical, boolean, datetime, missing, and previously unseen values directly.
 
-The default call is deliberately small:
+The default API remains deliberately small:
 
 ```python
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -16,24 +16,38 @@ model = make_pipeline(
 model.fit(X_train, y_train)
 ```
 
-No manual imputation, one-hot encoding, WOE calculation, or feature-type declaration is required for ordinary pandas DataFrames.
+No manual imputation, one-hot encoding, WOE calculation, feature-type declaration, or clustering configuration is required for ordinary pandas DataFrames.
 
-For binary risk targets with labels other than `0/1`, set the event explicitly, for example `VarClusACE(positive_label="bad")`.
+For binary risk targets whose event is not the largest sorted label, declare it explicitly:
 
-## What `auto` does
+```python
+selector = VarClusACE(positive_label="bad")
+```
 
-| Problem | Training representation |
+## Default behavior
+
+`VarClusACE()` now resolves the complete preprocessing and selection policy from the training data.
+
+| Decision | Automatic default |
 |---|---|
-| Binary classification | Cross-fitted, regularized WOE |
-| Multiclass classification | Cross-fitted one-vs-rest WOE vector |
-| Regression | Cross-fitted smoothed target mean |
-| No target or target unsuitable for safe cross-fitting | Robust numeric scaling plus log-frequency categorical encoding |
+| Binary target | Cross-fitted, regularized WOE |
+| Multiclass target | Cross-fitted one-vs-rest WOE vector |
+| Regression target | Cross-fitted smoothed target mean |
+| No usable target | Robust numeric scaling and categorical log frequency |
+| Missing values | Explicit supervised bin/level or robust target-free treatment |
+| Constant/all-missing variables | Screened before clustering |
+| High-cardinality categorical identifiers without OOF signal | Screened before clustering |
+| Clustering effort | `balanced` up to 256 active variables, then `fast` |
+| Predictive weight | Adapted to the reliability of out-of-fold signal |
+| Representatives per cluster | One by default; two when the cluster remains materially two-dimensional |
 
-Numerical variables are quantile-binned before supervised encoding. Missing values are explicit bins whenever observed during training. Categorical missing values are explicit levels. Rare levels are grouped, unseen levels receive a neutral/prior encoding, and integer columns with very low cardinality can be detected as categorical automatically.
+If every input variable is degenerate, the selector keeps one fallback column so that the pipeline still executes instead of returning an empty design matrix.
 
-## Why cross-fitting matters
+The full policy is documented in [Automatic defaults](docs/AUTO_DEFAULTS.md).
 
-Calling `fit_transform(X_train, y_train)` creates out-of-fold encodings: each training observation is encoded without using its own target. The fitted full-data mappings are retained only for `transform(X_test)` or production scoring.
+## Leakage resistance
+
+`fit_transform(X_train, y_train)` produces out-of-fold encodings: each training observation is encoded without using its own target. The mappings fitted on all training rows are retained only for `transform(X_test)` and production scoring.
 
 Consequently, this is intentional:
 
@@ -41,9 +55,9 @@ Consequently, this is intentional:
 encoder.fit_transform(X, y) != encoder.fit(X, y).transform(X)
 ```
 
-Keep `VarClusACE` inside the model pipeline so every external cross-validation split refits the complete preprocessing and selection procedure.
+Keep `VarClusACE` inside the model pipeline so every external cross-validation split refits preprocessing, screening, clustering, and selection using only its training fold.
 
-Predictive ranking also uses fold-excluded performance. Full-sample information value remains available as a diagnostic, but it does not cause a random high-cardinality identifier to be selected.
+Predictive ranking uses fold-excluded gain relative to a fold-excluded prior-only baseline. Information value and mutual information remain available as descriptive diagnostics, but they do not drive selection by themselves.
 
 ## Direct preprocessing
 
@@ -58,48 +72,68 @@ print(encoder.get_feature_names_out())
 print(encoder.feature_diagnostics())
 ```
 
-If a target has one class, no variation, or too few observations in a class to cross-fit safely, the default encoder warns and continues with target-free preprocessing. The reason is available in `encoder.fallback_reason_`.
+A target with one class, no variation, or too few observations for safe cross-fitting triggers a warning and an automatic target-free fallback. The reason is available in `encoder.fallback_reason_`.
 
-## Selection with native categorical models
+## Native categorical downstream models
 
-WOE is useful for generalized linear models, scorecards, and estimators that require numerical matrices. It is not always desirable when the downstream model already has strong native categorical handling.
-
-Use the supervised encoding internally for clustering and return the selected raw columns:
+For estimators with strong native categorical handling, use supervised encoding only for redundancy analysis and return selected raw columns:
 
 ```python
 selector = VarClusACE(output="original")
+
 X_train_selected = selector.fit_transform(X_train, y_train)
 X_test_selected = selector.transform(X_test)
 ```
 
-The returned DataFrame preserves the original categorical values and missing data for the downstream estimator.
+The returned DataFrame preserves original categories and missing values.
 
 ## Large datasets
 
-The expensive part of cross-fitting is not repeated model fitting. The encoder aggregates sufficient statistics once by feature, bin, class, and fold. Out-of-fold WOE is then obtained by subtracting validation-fold counts from the global counts.
+The encoder aggregates sufficient statistics once by feature, fold, bin, and class. It does not construct a one-hot matrix and does not refit the encoder separately for every fold.
+
+The default is already adaptive:
+
+```python
+selector = VarClusACE(n_jobs=-1)
+```
+
+`optimization="auto"` reduces binning and smoothing search as `n × p` grows. `quality="auto"` reduces clustering refinement for wide datasets. Default screening also removes unusable columns before the correlation and eigensolver stages.
+
+Explicit controls remain available:
 
 ```python
 selector = VarClusACE(
-    optimization="auto",
-    n_jobs=-1,
-    quality="balanced",
+    optimization="fast",
+    quality="fast",
+    screening="none",
 )
 ```
 
-`optimization="auto"` reduces the hyperparameter budget as dataset size increases. `fast` uses one bin-count heuristic and one smoothing value; `balanced` and `thorough` evaluate progressively wider out-of-fold candidate sets.
+`screening="none"` restores the unfiltered clustering path for audit or parity studies.
 
 ## Diagnostics
 
 ```python
 selector.selected_features_
 selector.selected_encoded_features_
+selector.active_features_
+selector.dropped_features_
+selector.feature_status_
 selector.best_params_
 selector.diagnostics_
 selector.cluster_summary()
 selector.feature_diagnostics()
 ```
 
-The preprocessing diagnostics separate leakage-resistant out-of-fold predictive gain from descriptive metrics such as information value. The variable-level diagnostics contain the cluster, own-cluster R², nearest-cluster R², R² ratio, predictive quality, combined selection score, and selected flag.
+Feature status values are:
+
+- `active`: used in clustering;
+- `constant`: no usable variation after preprocessing;
+- `all_missing`: no observed value;
+- `identifier_like`: high-cardinality categorical variable without out-of-fold predictive gain;
+- `fallback`: retained only because every candidate was otherwise screened.
+
+The cluster summary reports how many representatives were retained from each cluster. Feature diagnostics combine input profile, encoding diagnostics, structural R² measures, predictive quality, final score, and selection status.
 
 ## Installation from source
 
@@ -112,26 +146,26 @@ pytest -q
 
 ## Status
 
-Current version: `0.2.0-alpha.2`.
+Current version: `0.3.0-alpha.1`.
 
 Implemented:
 
-- mixed numerical/categorical/datetime inputs;
-- explicit missing and unknown handling;
+- automatic mixed numerical/categorical/datetime preprocessing;
 - binary WOE, multiclass WOE, regression target means, and target-free fallback;
-- leakage-resistant `fit_transform` and leakage-resistant predictive ranking;
-- safe fallback for degenerate or ultra-rare targets;
-- automatic bin-count and smoothing budgets;
-- parallel per-feature preprocessing;
-- mixed-data variable clustering at original-feature level;
+- explicit missing, rare, unknown, and degenerate-target handling;
+- leakage-resistant encodings and predictive ranking;
+- conservative default feature screening;
+- adaptive clustering effort and supervised weighting;
+- adaptive one-or-two representatives per cluster;
 - encoded or original-column output;
-- scikit-learn pipelines and cloning;
-- tests for binary, multiclass, regression, missing, unseen levels, high cardinality, degenerate targets, and pipeline execution.
+- scikit-learn pipeline, cloning, feature-name, and support-mask contracts;
+- cross-platform CI on Windows, macOS, and Linux.
 
-The preprocessing layer is currently the validated Python reference implementation. The Rust kernel work will port the sufficient-statistics aggregation and bin assignment first because those are the dominant preprocessing kernels and are directly parallelizable.
+The current preprocessing layer remains the validated Python reference. Native Rust kernels will target category factorization, bin assignment, sufficient-statistics aggregation, matrix materialization, and correlation construction in that order.
 
 ## Technical documents
 
+- [Automatic defaults](docs/AUTO_DEFAULTS.md)
 - [Mixed-data design](docs/MIXED_DATA.md)
 - [Performance plan](docs/PERFORMANCE.md)
 - [Validation protocol](docs/VALIDATION.md)

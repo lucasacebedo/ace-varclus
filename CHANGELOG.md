@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0-alpha.1 — 2026-12-07
+
+- Made `quality="auto"` the default, using balanced refinement up to 256 active variables and fast refinement for wider datasets.
+- Added conservative default screening for all-missing, constant, and categorical identifier-like variables without out-of-fold signal.
+- Added a non-empty fallback when every input feature is degenerate.
+- Added adaptive predictive weighting based on the reliability of fold-excluded gain.
+- Added adaptive one-or-two representatives per cluster using the second eigenvalue and variance concentration.
+- Added input-profile, screening-status, active-feature, dropped-feature, and per-cluster representative diagnostics.
+- Added tests for default screening, all-degenerate fallback, adaptive representatives, target-free weighting, and screening opt-out.
+
 ## 0.2.0-alpha.2 — 2026-12-06
 
 - Changed supervised feature quality to fold-excluded predictive gain instead of full-sample IV or mutual information.
