@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/**"
       - "scripts/normalize_math.py"
+      - "scripts/check_rendered_math.py"
       - "mkdocs.yml"
       - "pyproject.toml"
       - ".github/workflows/docs.yml"
@@ -13,6 +14,7 @@ on:
     paths:
       - "docs/**"
       - "scripts/normalize_math.py"
+      - "scripts/check_rendered_math.py"
       - "mkdocs.yml"
       - "pyproject.toml"
       - ".github/workflows/docs.yml"
@@ -29,3 +31,4 @@ jobs:
       - run: python -m pip install -e ".[docs]"
       - run: python scripts/normalize_math.py --check
       - run: mkdocs build --strict
+      - run: python scripts/check_rendered_math.py site

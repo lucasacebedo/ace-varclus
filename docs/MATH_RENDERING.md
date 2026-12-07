@@ -53,11 +53,12 @@ Run the normalizer after editing equations:
 python scripts/normalize_math.py --write
 ```
 
-CI verifies that no legacy `$$ ... $$` or standalone `\[ ... \]` display blocks remain outside literal code examples:
+CI performs three checks:
 
 ```bash
 python scripts/normalize_math.py --check
 mkdocs build --strict
+python scripts/check_rendered_math.py site
 ```
 
-The check ignores delimiters shown inside existing fenced code examples.
+The first check prevents legacy display delimiters outside literal examples. The final check inspects the generated HTML and verifies that equations are emitted as Arithmatex containers, that the representative categorical-cap formula is not inside a code block, and that the MathJax and responsive-style assets are linked.
