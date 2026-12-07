@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+from ._native_kernels import prefer_rust_gram
+
 try:
     from . import _native
 except ImportError as exc:  # source-tree and unsupported-wheel fallback
@@ -82,16 +84,21 @@ def _gpu_worthwhile(rows: int, cols: int) -> bool:
     return cols >= 48 and rows * cols * cols >= 50_000_000
 
 
+def _rust_correlation(values: np.ndarray) -> np.ndarray:
+    return np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+
+
 def _cpu_fallback(
     values: np.ndarray,
     *,
     requested: str,
     reason: str,
 ) -> tuple[np.ndarray, BackendDecision]:
-    """Use the fastest available CPU path and never fail because acceleration is absent."""
-    if _native is not None:
+    """Use the measured CPU Gram winner and never fail because acceleration is absent."""
+    rows, cols = values.shape
+    if prefer_rust_gram(rows, cols):
         try:
-            corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+            corr = _rust_correlation(values)
             return corr, BackendDecision(requested, "rust", reason=f"{reason}; Rust CPU fallback")
         except Exception as error:
             reason = f"{reason}; Rust CPU fallback failed: {error}"

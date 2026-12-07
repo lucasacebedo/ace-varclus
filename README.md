@@ -22,7 +22,7 @@ No manual imputation, one-hot encoding, WOE calculation, feature-type declaratio
 
 `0.4.0-alpha.1`
 
-The default clustering runtime is now native when the wheel/source build contains the extension: Rust CPU is used by default for correlation construction, while sufficiently large workloads can be dispatched automatically to a real GPU compute kernel. The NumPy implementation remains the correctness reference and fallback.
+The default clustering runtime uses the measured faster CPU Gram product: Rust pair-dots for tiny matrices (at most 3,000 rows and 16 columns) and NumPy BLAS above that. Sufficiently large workloads can still be dispatched to the GPU kernel. `backend="rust"` forces the native correlation kernel. NumPy remains the correctness reference.
 
 ## What the default does
 
@@ -39,8 +39,8 @@ The default clustering runtime is now native when the wheel/source build contain
 | Clustering effort | `fast` for 25k+ rows or >128 active variables; `balanced` for smaller fits. |
 | Predictive weight | Adapted to leakage-resistant OOF signal. |
 | Representatives | One, or two when a cluster remains materially multidimensional. |
-| Native backend | Rust CPU by default when the native extension is installed. |
-| GPU | Automatic only above a conservative workload threshold; otherwise Rust CPU. |
+| Native backend | Rust categorical coding and numeric binning when the extension is installed. Correlation uses Rust only while it beat NumPy BLAS. |
+| GPU | Automatic only above a conservative workload threshold; otherwise the faster CPU Gram. |
 
 Backend selection is normally automatic:
 

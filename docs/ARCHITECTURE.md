@@ -145,10 +145,10 @@ Each original feature has a `_FeatureState` containing:
 Version 0.4.0a1 uses a hybrid runtime:
 
 - pandas/scikit-learn/NumPy/Joblib for mixed-data preprocessing and estimator contracts;
-- a PyO3 extension for native kernels;
-- Rayon-parallel Rust float64 correlation as the default native path;
+- a PyO3 extension for categorical pooling, numeric quantile binning, and correlation;
+- Rust pair-dots for tiny correlation matrices and NumPy BLAS above the measured crossover;
 - a wgpu/WGSL float32 correlation path for sufficiently large workloads;
-- NumPy correlation as a reference and source-only fallback;
+- NumPy correlation as the correctness reference and the automatic Gram product once BLAS is faster;
 - NumPy eigendecomposition and Python hierarchy/local-search orchestration after correlation.
 
 `backend="auto"` does not probe the GPU for small problems. Above the current workload threshold it probes a high-performance adapter and may dispatch to GPU. `backend="gpu"` is strict and never silently reports GPU execution while using CPU.

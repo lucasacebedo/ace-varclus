@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from math import ceil
-from typing import Any
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -12,7 +11,9 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.utils.multiclass import type_of_target
 from sklearn.utils.validation import check_is_fitted
 
-from ._preprocessing_types import _EPS, _MISSING, _RARE, _FeatureState
+from ._native_kernels import categorical_codes as _categorical_codes
+from ._native_kernels import numeric_codes as _numeric_codes
+from ._preprocessing_types import _MISSING, _RARE, _FeatureState
 
 
 class _CommonMixin:
@@ -187,57 +188,20 @@ class _CommonMixin:
         return sorted({max(2, value) for value in candidates})
 
     def _make_numeric_codes(self, values: np.ndarray, requested_bins: int) -> tuple[np.ndarray, np.ndarray, int, int | None]:
-        finite_mask = np.isfinite(values)
-        finite = values[finite_mask]
-        if finite.size == 0:
-            return (np.zeros(values.size, dtype=np.int32), np.asarray([], dtype=np.float64), 1, 0)
-        if requested_bins <= 1 or float(np.min(finite)) == float(np.max(finite)):
-            codes = np.zeros(values.size, dtype=np.int32)
-            if (~finite_mask).any():
-                codes[~finite_mask] = 1
-                return (codes, np.asarray([], dtype=np.float64), 2, 1)
-            return (codes, np.asarray([], dtype=np.float64), 1, None)
-        sample = finite
-        if sample.size > self.tuning_sample_size:
-            rng = np.random.default_rng(self.random_state)
-            sample = rng.choice(sample, size=self.tuning_sample_size, replace=False)
-        quantiles = np.linspace(0.0, 1.0, requested_bins + 1)[1:-1]
-        try:
-            edges = np.quantile(sample, quantiles, method='linear')
-        except TypeError:
-            edges = np.quantile(sample, quantiles, interpolation='linear')
-        edges = np.unique(edges[np.isfinite(edges)])
-        codes = np.searchsorted(edges, values, side='right').astype(np.int32)
-        nonmissing_bins = int(edges.size + 1)
-        missing_bin = nonmissing_bins
-        if (~finite_mask).any():
-            codes[~finite_mask] = missing_bin
-            return (codes, edges.astype(np.float64), nonmissing_bins + 1, missing_bin)
-        return (codes, edges.astype(np.float64), nonmissing_bins, None)
+        return _numeric_codes(
+            values,
+            requested_bins,
+            tuning_sample_size=self.tuning_sample_size,
+            random_state=self.random_state,
+        )
 
     def _make_categorical_codes(self, series: pd.Series) -> tuple[np.ndarray, dict[str, int], int]:
-        normalized = series.astype('string').fillna(_MISSING)
-        counts = normalized.value_counts(dropna=False)
-        minimum = max(self.min_category_count, int(ceil(self.rare_category_fraction * len(series))))
-        keep = [value for value, count in counts.items() if count >= minimum or value == _MISSING]
-        max_explicit = max(1, self.max_categories - 1)
-        if len(keep) > max_explicit:
-            ranked = counts.loc[keep].sort_values(ascending=False)
-            keep = list(ranked.iloc[:max_explicit].index)
-            if _MISSING in counts.index and _MISSING not in keep:
-                keep[-1] = _MISSING
-        has_rare = len(keep) < counts.size
-        categories = list(dict.fromkeys(keep))
-        if has_rare:
-            categories.append(_RARE)
-        mapping = {str(value): idx for idx, value in enumerate(categories)}
-        rare_code = mapping.get(_RARE, -1)
-        mapped = normalized.map(mapping)
-        if rare_code < 0 and mapped.isna().any():
-            mapping[_RARE] = len(mapping)
-            rare_code = mapping[_RARE]
-        codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
-        return (codes, mapping, len(mapping))
+        return _categorical_codes(
+            series,
+            min_category_count=self.min_category_count,
+            rare_category_fraction=self.rare_category_fraction,
+            max_categories=self.max_categories,
+        )
 
     def _transform_feature(self, series: pd.Series, state: _FeatureState) -> np.ndarray:
         if state.mode == 'robust':

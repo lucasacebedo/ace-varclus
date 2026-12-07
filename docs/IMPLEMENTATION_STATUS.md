@@ -36,10 +36,10 @@ selector = VarClusACE()
 With `backend="auto"`:
 
 1. if the native extension is unavailable, the NumPy reference backend is used;
-2. if native code is available and the correlation workload is below the current GPU threshold, Rust CPU is used without probing the GPU;
+2. below the GPU threshold, Rust pair-dots are used only while the matrix has at most 3,000 rows and 16 columns; larger CPU Gram products use NumPy BLAS;
 3. above the threshold, the runtime probes a high-performance adapter;
 4. a real hardware adapter can execute the wgpu kernel;
-5. a GPU error under automatic mode falls back to Rust CPU and records the reason.
+5. a GPU error under automatic mode falls back to the faster CPU Gram product and records the reason.
 
 `backend="gpu"` is strict. It raises when a non-CPU hardware adapter cannot be used.
 
@@ -53,10 +53,10 @@ Compilation of the GPU code is part of CI. Runtime GPU correctness/performance m
 
 ## Implemented but still Python
 
+Categorical pooling and numeric quantile binning run in Rust when the extension is installed. They matched the pandas/NumPy reference on the recorded machine and were about 2× to 3.4× faster on the shapes in `benchmarks/results/native_kernels_2026-12-07.json`. That is not a universal speedup.
+
 The following expensive stages have not yet moved to Rust:
 
-- categorical dictionary encoding;
-- numeric bin assignment;
 - fold/bin/class sufficient-statistics aggregation;
 - lookup transformation;
 - group-collapse SVD;

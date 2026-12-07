@@ -1,0 +1,243 @@
+"""NumPy reference kernels and the Rust candidates measured against them.
+
+``cluster_variables`` builds its correlation with :func:`varclus_ace._backend.correlation_matrix`.
+``_safe_correlation`` is the same population formula and is not on that path.
+Categorical pooling and numeric bin edges stay on these helpers so the Rust
+extension can replace a kernel only when it matches the reference and is faster.
+"""
+
+from __future__ import annotations
+
+from math import ceil
+
+import numpy as np
+import pandas as pd
+
+from ._preprocessing_types import _MISSING, _RARE
+
+try:
+    from . import _native
+except ImportError:
+    _native = None
+
+# Measured on Linux x86_64, CPython 3.12, NumPy 2.5.5, pandas 3.1.2, Rust 1.87 release.
+# See benchmarks/results/native_kernels_2026-12-07.json.
+# Categorical pooling and numeric binning matched the reference and were faster.
+# The Rust Gram product was faster only for tiny matrices. NumPy BLAS won from
+# roughly 20 columns or a few thousand rows upward, including 500_000×20.
+_USE_RUST_CATEGORICAL = True
+_USE_RUST_NUMERIC = True
+_RUST_GRAM_MAX_ROWS = 3_000
+_RUST_GRAM_MAX_COLUMNS = 16
+
+
+def native_kernels_available() -> bool:
+    return _native is not None
+
+
+def prefer_rust_gram(rows: int, cols: int) -> bool:
+    """Return whether automatic correlation should use the Rust Gram product.
+
+    The cutoff is the region where Rust pair-dots beat NumPy BLAS on the
+    recorded machine and still matched the reference within 1e-10. Larger
+    products stay on NumPy. ``backend="rust"`` still forces the native kernel.
+    """
+    if _native is None:
+        return False
+    return rows <= _RUST_GRAM_MAX_ROWS and cols <= _RUST_GRAM_MAX_COLUMNS
+
+
+def categorical_codes_reference(
+    series: pd.Series,
+    *,
+    min_category_count: int,
+    rare_category_fraction: float,
+    max_categories: int,
+) -> tuple[np.ndarray, dict[str, int], int]:
+    normalized = series.astype("string").fillna(_MISSING)
+    counts = normalized.value_counts(dropna=False)
+    minimum = max(min_category_count, int(ceil(rare_category_fraction * len(series))))
+    keep = [value for value, count in counts.items() if count >= minimum or value == _MISSING]
+    max_explicit = max(1, max_categories - 1)
+    if len(keep) > max_explicit:
+        ranked = counts.loc[keep].sort_values(ascending=False)
+        keep = list(ranked.iloc[:max_explicit].index)
+        if _MISSING in counts.index and _MISSING not in keep:
+            keep[-1] = _MISSING
+    has_rare = len(keep) < counts.size
+    categories = list(dict.fromkeys(keep))
+    if has_rare:
+        categories.append(_RARE)
+    mapping = {str(value): idx for idx, value in enumerate(categories)}
+    rare_code = mapping.get(_RARE, -1)
+    mapped = normalized.map(mapping)
+    if rare_code < 0 and mapped.isna().any():
+        mapping[_RARE] = len(mapping)
+        rare_code = mapping[_RARE]
+    codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
+    return codes, mapping, len(mapping)
+
+
+def _normalized_object_array(series: pd.Series) -> np.ndarray:
+    values = series.astype("string").fillna(_MISSING).to_numpy(dtype=object, copy=False)
+    return np.ascontiguousarray(values, dtype=object)
+
+
+def _call_categorical_codes(array: np.ndarray, limits: tuple[int, float, int], normalized: bool):
+    return _native.categorical_codes(array, limits, _MISSING, _RARE, bool(normalized))
+
+
+def categorical_codes_rust(
+    series: pd.Series,
+    *,
+    min_category_count: int,
+    rare_category_fraction: float,
+    max_categories: int,
+) -> tuple[np.ndarray, dict[str, int], int]:
+    if _native is None:
+        raise RuntimeError("native extension is not installed")
+    if not isinstance(series, pd.Series):
+        series = pd.Series(series)
+    raw = series.to_numpy(copy=False)
+    normalized = getattr(raw, "dtype", None) != np.dtype(object)
+    if normalized:
+        array = _normalized_object_array(series)
+    else:
+        array = np.ascontiguousarray(raw, dtype=object)
+    limits = (int(min_category_count), float(rare_category_fraction), int(max_categories))
+    try:
+        codes, mapping, n_bins = _call_categorical_codes(array, limits, normalized)
+    except Exception:
+        if normalized:
+            raise
+        array = _normalized_object_array(series)
+        codes, mapping, n_bins = _call_categorical_codes(array, limits, True)
+    return (
+        np.asarray(codes, dtype=np.int32),
+        {str(key): int(value) for key, value in dict(mapping).items()},
+        int(n_bins),
+    )
+
+
+def categorical_codes(
+    series: pd.Series,
+    *,
+    min_category_count: int,
+    rare_category_fraction: float,
+    max_categories: int,
+) -> tuple[np.ndarray, dict[str, int], int]:
+    if _USE_RUST_CATEGORICAL and _native is not None:
+        try:
+            return categorical_codes_rust(
+                series,
+                min_category_count=min_category_count,
+                rare_category_fraction=rare_category_fraction,
+                max_categories=max_categories,
+            )
+        except Exception:
+            pass
+    return categorical_codes_reference(
+        series,
+        min_category_count=min_category_count,
+        rare_category_fraction=rare_category_fraction,
+        max_categories=max_categories,
+    )
+
+
+def numeric_codes_reference(
+    values: np.ndarray,
+    requested_bins: int,
+    *,
+    tuning_sample_size: int,
+    random_state: int | None,
+) -> tuple[np.ndarray, np.ndarray, int, int | None]:
+    finite_mask = np.isfinite(values)
+    finite = values[finite_mask]
+    if finite.size == 0:
+        return (np.zeros(values.size, dtype=np.int32), np.asarray([], dtype=np.float64), 1, 0)
+    if requested_bins <= 1 or float(np.min(finite)) == float(np.max(finite)):
+        codes = np.zeros(values.size, dtype=np.int32)
+        if (~finite_mask).any():
+            codes[~finite_mask] = 1
+            return (codes, np.asarray([], dtype=np.float64), 2, 1)
+        return (codes, np.asarray([], dtype=np.float64), 1, None)
+    sample = finite
+    if sample.size > tuning_sample_size:
+        rng = np.random.default_rng(random_state)
+        sample = rng.choice(sample, size=tuning_sample_size, replace=False)
+    quantiles = np.linspace(0.0, 1.0, requested_bins + 1)[1:-1]
+    try:
+        edges = np.quantile(sample, quantiles, method="linear")
+    except TypeError:
+        edges = np.quantile(sample, quantiles, interpolation="linear")
+    edges = np.unique(edges[np.isfinite(edges)])
+    codes = np.searchsorted(edges, values, side="right").astype(np.int32)
+    nonmissing_bins = int(edges.size + 1)
+    missing_bin = nonmissing_bins
+    if (~finite_mask).any():
+        codes[~finite_mask] = missing_bin
+        return (codes, edges.astype(np.float64), nonmissing_bins + 1, missing_bin)
+    return (codes, edges.astype(np.float64), nonmissing_bins, None)
+
+
+def numeric_codes_rust(
+    values: np.ndarray,
+    requested_bins: int,
+    *,
+    tuning_sample_size: int,
+    random_state: int | None,
+) -> tuple[np.ndarray, np.ndarray, int, int | None]:
+    if _native is None:
+        raise RuntimeError("native extension is not installed")
+    values = np.ascontiguousarray(np.asarray(values, dtype=np.float64))
+    finite_mask = np.isfinite(values)
+    finite = values[finite_mask]
+    sample = None
+    if (
+        finite.size > 0
+        and requested_bins > 1
+        and float(np.min(finite)) != float(np.max(finite))
+        and finite.size > tuning_sample_size
+    ):
+        rng = np.random.default_rng(random_state)
+        sample = np.ascontiguousarray(
+            rng.choice(finite, size=tuning_sample_size, replace=False),
+            dtype=np.float64,
+        )
+    codes, edges, n_bins, missing_bin = _native.numeric_bin_codes(
+        values,
+        int(requested_bins),
+        sample,
+    )
+    missing = None if int(missing_bin) < 0 else int(missing_bin)
+    return (
+        np.asarray(codes, dtype=np.int32),
+        np.asarray(edges, dtype=np.float64),
+        int(n_bins),
+        missing,
+    )
+
+
+def numeric_codes(
+    values: np.ndarray,
+    requested_bins: int,
+    *,
+    tuning_sample_size: int,
+    random_state: int | None,
+) -> tuple[np.ndarray, np.ndarray, int, int | None]:
+    if _USE_RUST_NUMERIC and _native is not None:
+        try:
+            return numeric_codes_rust(
+                values,
+                requested_bins,
+                tuning_sample_size=tuning_sample_size,
+                random_state=random_state,
+            )
+        except Exception:
+            pass
+    return numeric_codes_reference(
+        values,
+        requested_bins,
+        tuning_sample_size=tuning_sample_size,
+        random_state=random_state,
+    )

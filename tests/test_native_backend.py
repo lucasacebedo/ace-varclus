@@ -41,6 +41,15 @@ def test_auto_backend_prefers_rust_for_small_problem():
     assert model.backend_reason is not None
 
 
+def test_auto_backend_prefers_numpy_blas_above_the_rust_crossover():
+    X = _matrix(rows=5_000, cols=24)
+    model = cluster_variables(X, quality="fast", backend="auto")
+
+    assert model.backend == "python"
+    assert model.backend_reason is not None
+    assert "NumPy" in model.backend_reason
+
+
 def test_selector_reports_backend_telemetry():
     X = _matrix(rows=350, cols=10)
     y = (X[:, 0] + X[:, 1] > 0).astype(int)

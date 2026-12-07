@@ -302,7 +302,7 @@ gpu_info()
 
 ## Backend semantics
 
-- `auto`: NumPy only when the extension is missing; otherwise Rust CPU, with conditional GPU dispatch for large correlation workloads.
+- `auto`: NumPy BLAS for the Gram product above 3,000 rows or 16 columns. At or below both limits, Rust pair-dots are used when the extension is installed. Above the GPU gate, a usable adapter can still run the GPU kernel. NumPy is used when the extension is missing.
 - `python`: force the NumPy reference correlation.
 - `rust`: force native float64 CPU correlation.
 - `gpu`: require a usable hardware GPU adapter and execute the float32 wgpu kernel; no silent CPU fallback.

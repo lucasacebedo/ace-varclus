@@ -38,11 +38,11 @@ O(n a_B)
 
 per numerical feature, because each candidate performs a `searchsorted` pass after edge construction.
 
-Current optimization opportunity: reuse nested quantile partitions and avoid repeated code arrays across candidate bin counts.
+When the native extension is installed, quantile edges and right-sided bin assignment run in Rust and must match this NumPy rule. On the recorded machine that path was about 2.8× faster at 200,000 rows and about 3.5× at 500,000 rows. The remaining opportunity is to reuse nested quantile partitions across candidate bin counts.
 
 ## 3. Categorical factorization
 
-Current pandas string conversion, `value_counts`, mapping construction, and Python-level `fromiter` lookup are approximately
+The installed native extension pools levels in Rust and must reproduce the pandas frequency order, including first-seen ties. On the recorded machine that was about 3.4× faster for 200,000 rows and 8 levels, and about 2.1× for 4,000 levels. Without the extension, pandas string conversion, `value_counts`, and mapping are approximately
 
 ```math
 O(n)
@@ -228,7 +228,7 @@ Every result should report wall time, CPU time, peak RSS, output width, selected
 
 ## 0.4 native correlation implementation
 
-The Rust CPU path computes means/scales in parallel with Rayon and evaluates only the upper triangle of the symmetric correlation matrix before mirroring it. Calculations remain float64.
+The Rust CPU path computes means/scales in parallel with Rayon and evaluates only the upper triangle of the symmetric correlation matrix before mirroring it. Calculations remain float64. Automatic mode uses that kernel only at or below 3,000 rows and 16 columns, where it was at least as fast as NumPy on the recorded machine. Larger Gram products stay on NumPy BLAS: at 500,000×20 NumPy took about 0.091s against about 0.139s for the Rust dots. A matrix-multiply Gram was slower than OpenBLAS on every recorded shape and is not used.
 
 The GPU path sends a contiguous float32 clustering matrix to a wgpu storage buffer. A WGSL compute shader evaluates correlation pairs, writes the dense matrix, and reads it back before the Python clustering hierarchy continues.
 
@@ -289,7 +289,7 @@ Potential accelerator kernels:
 - batched small/medium eigenproblems;
 - speculative move scoring.
 
-A device planner keeps small problems on CPU and uses GPU only beyond measured break-even points. Explicit `backend="gpu"` is a preference, not a failure mode: if the GPU is unavailable or execution fails, the library records the reason and falls back to Rust CPU, then NumPy CPU if needed.
+A device planner keeps small problems on CPU and uses GPU only beyond measured break-even points. Explicit `backend="gpu"` is a preference, not a failure mode: if the GPU is unavailable or execution fails, the library records the reason and falls back to the faster CPU Gram product.
 
 ### Phase 5: memory and streaming
 
