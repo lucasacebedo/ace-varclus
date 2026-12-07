@@ -17,6 +17,7 @@
 - Avoided full float64 copies during representative-matrix screening and replaced sorted numerical uniqueness scans with hash-based uniqueness in input profiling.
 - Added experiment-path telemetry and a 100k×150 default benchmark configuration.
 - Added regression tests for auto fast-path selection, correlation sampling, parallelism, and vectorized block recovery.
+- Reworked the Rust CPU correlation kernel to standardize/transcode columns once and then use contiguous upper-triangle dot products, removing repeated divisions and strided reads from the O(n p^2) loop.
 
 
 ## 0.4.0-alpha.2 — 2026-12-07
