@@ -186,7 +186,9 @@ A=\max\left(8,\lfloor2\sqrt{|L|+|R|}\rfloor\right)
 features, ordered by $|s_L(j)-s_R(j)|$;
 - `exact` evaluates every feature eligible to move without emptying its current cluster.
 
-A move is accepted when it improves $J$ by more than $10^{-10}$. The outer refinement stops when assignments no longer change or after 30 iterations.
+A move is accepted when the reference value of $J$ improves by more than $10^{-10}$. The outer refinement stops when assignments no longer change or after 30 iterations.
+
+For the principal component, a trial move does not decompose the candidate blocks. The donor eigenvalue is replaced by the rank-one value $\lambda_1-(\lambda_1-\lambda_2)v_i^2$, and the receiver eigenvalue is the largest root of the secular equation of the new border against the spike $\lambda_2 I+(\lambda_1-\lambda_2)v v^\top$. Both numbers upper-bound the true leading eigenvalues. `eigh` runs only when that upper bound on $J$ clears the current value by more than $10^{-10}$, and the move is kept only when the recomputed reference $J$ does too. Centroid trials evaluate the exact quadratic form. `fast` does not evaluate $J$.
 
 ## 18. Cluster diagnostics
 

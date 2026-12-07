@@ -136,10 +136,10 @@ The main stages are:
 
 1. correlation: $O(np_a^2)$ time and $O(p_a^2)$ memory;
 2. repeated symmetric eigendecompositions, nominally cubic in evaluated cluster width;
-3. local-search objective evaluations, each requiring new leading components;
+3. local-search trials, which update the leading eigenvalue with a rank-one bound and decompose a candidate only when that bound would accept the move;
 4. diagnostics against all competing clusters.
 
-The current reference implementation recomputes eigensystems rather than applying rank-one or bordered-matrix updates. This is the main target for future native acceleration.
+An accepted principal-component move is recomputed with `eigh` and kept only when reference $J$ improves by more than $10^{-10}$.
 
 ## Relationship to predictive selection
 

@@ -254,6 +254,12 @@ def _cluster_component(
     return _leading_component(matrix, cluster, cache)
 
 
+# A local move is kept only when reference J rises by more than this amount.
+_MOVE_TOLERANCE = 1e-10
+# Lets a rank-one upper bound that rounds a few ulps low still reach eigh.
+_TRIAL_BOUND_SLACK = 1e-9
+
+
 def _objective(
     matrix: np.ndarray,
     left: list[int],
@@ -261,11 +267,135 @@ def _objective(
     component: str = "principal",
     cache: dict[tuple[int, ...], _ClusterFactors] | None = None,
 ) -> float:
+    """Reference objective, the sum of the two cluster components.
+
+    For the principal component the term is the leading eigenvalue from
+    ``eigh``. Trial moves do not call this. Centroid trials do: that
+    component is the exact quadratic form and has no decomposition.
+    """
     total = 0.0
     for cluster in (left, right):
         if cluster:
             total += _cluster_component(matrix, cluster, component, cache)[1]
     return total
+
+
+def _rank_one_removal_upper(factors: _ClusterFactors, position: int) -> float:
+    """Upper bound on λ1 after deleting one variable.
+
+    The spike ``λ2 I + (λ1-λ2) v vᵀ`` matches the leading eigenpair. Deleting
+    coordinate ``position`` leaves dominant eigenvalue ``λ1 - (λ1-λ2) v_i²``.
+    Every other direction of the true matrix is at most λ2, so this is also
+    an upper bound on the principal submatrix.
+    """
+    lam1 = float(factors.dominant_value)
+    lam2 = float(factors.top_values[1])
+    component = float(factors.dominant_vector[position])
+    weight = component * component
+    if weight > 1.0:
+        weight = 1.0
+    bound = lam1 - (lam1 - lam2) * weight
+    scale = max(1.0, abs(lam1), abs(lam2))
+    return bound + scale * 1e-12
+
+
+def _rank_one_border_upper(
+    lam1: float,
+    lam2: float,
+    diagonal: float,
+    border: np.ndarray,
+    vector: np.ndarray,
+) -> float:
+    """Upper bound on λ1 after bordering a cluster with one variable.
+
+    The same spike matches the leading eigenpair and dominates the block.
+    Bordering it is a rank-one secular equation. The largest root is at
+    least the true bordered eigenvalue. With no mass orthogonal to ``v``
+    the root is the 2×2 formula; otherwise Newton solves the two-pole
+    equation from the safe side.
+    """
+    alpha = float(np.dot(vector, border))
+    border_sq = float(np.dot(border, border))
+    if border_sq < 0.0:
+        border_sq = 0.0
+    alpha2 = alpha * alpha
+    if alpha2 > border_sq:
+        alpha2 = border_sq
+    beta2 = border_sq - alpha2
+    gap = lam1 - diagonal
+    hi = 0.5 * (lam1 + diagonal + float(np.sqrt(gap * gap + 4.0 * border_sq)))
+    scale = max(1.0, abs(hi), abs(lam1), abs(diagonal))
+    nudge = scale * 1e-12
+    if beta2 <= 1e-18 * max(1.0, border_sq) or lam1 - lam2 <= scale * 1e-14:
+        return hi + nudge
+
+    def excess(lam: float) -> float:
+        value = lam - diagonal
+        if alpha2 > 0.0:
+            value -= alpha2 / (lam - lam1)
+        if beta2 > 0.0:
+            value -= beta2 / (lam - lam2)
+        return value
+
+    probe = lam1 + nudge
+    if probe >= hi:
+        return hi + nudge
+    if excess(probe) >= 0.0:
+        return probe + nudge
+    lo = probe
+    for _ in range(8):
+        if excess(hi) >= 0.0:
+            break
+        hi += max(nudge, (hi - lam1) * 0.5 + nudge)
+    for _ in range(24):
+        if hi - lo <= nudge:
+            break
+        deriv = 1.0
+        if alpha2 > 0.0:
+            gap1 = hi - lam1
+            deriv += alpha2 / (gap1 * gap1)
+        if beta2 > 0.0:
+            gap2 = hi - lam2
+            deriv += beta2 / (gap2 * gap2)
+        newton = hi - excess(hi) / deriv
+        if lo < newton < hi and excess(newton) >= 0.0:
+            hi = newton
+            continue
+        if lo < newton < hi:
+            lo = newton
+        mid = 0.5 * (lo + hi)
+        if excess(mid) >= 0.0:
+            hi = mid
+        else:
+            lo = mid
+    return hi + nudge
+
+
+def _trial_principal_objective(
+    matrix: np.ndarray,
+    left: list[int],
+    right: list[int],
+    feature: int,
+    cache: dict[tuple[int, ...], _ClusterFactors] | None,
+) -> float:
+    """Rank-one upper bound on J after moving ``feature`` across the split."""
+    if feature in left:
+        donor, receiver = left, right
+    else:
+        donor, receiver = right, left
+    donor_factors = _ensure_eigen(_cluster_factors(matrix, donor, cache))
+    receiver_factors = _ensure_eigen(_cluster_factors(matrix, receiver, cache))
+    removed = _rank_one_removal_upper(donor_factors, donor.index(feature))
+    border = np.asarray(matrix[receiver, feature], dtype=np.float64).reshape(-1)
+    vector = np.asarray(receiver_factors.dominant_vector, dtype=np.float64).reshape(-1)
+    added = _rank_one_border_upper(
+        float(receiver_factors.dominant_value),
+        float(receiver_factors.top_values[1]),
+        float(matrix[feature, feature]),
+        border,
+        vector,
+    )
+    return removed + added
 
 
 def _score_component(
@@ -335,10 +465,16 @@ def _refine_split(
                         candidate_left = left + [feature]
                     else:
                         continue
+                    if component == "principal":
+                        estimate = _trial_principal_objective(
+                            corr, left, right, feature, cache
+                        )
+                        if estimate + _TRIAL_BOUND_SLACK <= current + _MOVE_TOLERANCE:
+                            continue
                     candidate = _objective(
                         corr, candidate_left, candidate_right, component, cache
                     )
-                    if candidate > current + 1e-10:
+                    if candidate > current + _MOVE_TOLERANCE:
                         left, right, current = candidate_left, candidate_right, candidate
                         improved = True
         new = (tuple(sorted(left)), tuple(sorted(right)))

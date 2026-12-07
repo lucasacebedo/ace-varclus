@@ -156,7 +156,7 @@ For balanced splits, the sum of cubic cluster costs over a hierarchy is much bet
 
 ## 11. Local search
 
-A local move recomputes leading eigenpairs for two candidate clusters. `balanced` restricts evaluation to approximately $2\sqrt{m}$ ambiguous variables; `exact` evaluates all legal moves.
+A principal-component trial move updates both leading eigenvalues from the cached eigenpair with a rank-one bound. Only a move that bound would accept is decomposed again, and it is kept only when reference $J$ improves by more than $10^{-10}$. `balanced` restricts evaluation to approximately $2\sqrt{m}$ ambiguous variables; `exact` evaluates all legal moves.
 
 Expected ordering:
 

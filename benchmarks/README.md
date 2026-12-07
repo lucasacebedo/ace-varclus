@@ -40,3 +40,7 @@ See [Performance documentation](../docs/PERFORMANCE.md) for complexity, current 
 ## Eigenpair reuse
 
 `benchmark_eigenpair_reuse.py` times `quality="exact"` on the current tree. The paired before/after record for that run and for the 500,000×20 mixed case is `results/eigenpair_reuse_2026-12-07.json`. Those numbers are one machine and one change. They are not a universal speedup.
+
+## Rank-one trial moves
+
+`benchmark_rank_one_moves.py` times the same exact search after trial moves update λ₁ with a rank-one bound. The paired record is `results/rank_one_move_2026-12-07.json`. It is one machine and one change, not a 100× result.
