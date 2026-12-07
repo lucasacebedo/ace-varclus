@@ -49,7 +49,7 @@ Each variable is assigned to the rotated axis with the larger absolute component
 
 Given current clusters $L$ and $R$, each variable receives a squared-correlation score against both leading cluster components. The variable is provisionally assigned to the larger score.
 
-This step repeats until assignments stabilize or 30 outer iterations are reached.
+This step repeats until assignments stabilize. `fast` stops after 4 passes and `balanced` after 10. `exact` may continue for 30 passes.
 
 ## Local objective search
 
@@ -63,11 +63,11 @@ A larger value means that the two resulting clusters are jointly better summariz
 
 ### `fast`
 
-Uses nearest-component reassignment only.
+Uses nearest-component reassignment only, for at most 4 passes.
 
 ### `balanced`
 
-Adds single-variable move evaluation for the most ambiguous features. The candidate budget is approximately $2\sqrt{m}$ with a minimum of eight, where $m$ is the split-cluster size.
+Uses the same nearest-component reassignment, for at most 10 passes. It does not test single-variable objective moves.
 
 ### `exact`
 

@@ -6,6 +6,7 @@
 
 - Froze the current `cluster_variables` Python-reference output (partition, $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion`) in `tests/fixtures/cluster_variables_parity.json`.
 - Recorded that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles.
+- Aligned the `balanced` parity fixture with main: `balanced` uses nearest-component reassignment, and only `exact` keeps a local move when $J$ improves by more than $10^{-10}$.
 
 ### Documentation
 

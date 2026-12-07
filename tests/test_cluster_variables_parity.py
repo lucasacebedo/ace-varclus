@@ -267,6 +267,7 @@ def test_local_search_partition_differs_from_fast_assignment() -> None:
     exact = case["qualities"]["exact"]["partition"]
 
     assert fast != exact
-    assert balanced == exact
+    assert balanced == fast
     assert _fit(case, quality="fast").clusters == fast
+    assert _fit(case, quality="balanced").clusters == balanced
     assert _fit(case, quality="exact").clusters == exact
