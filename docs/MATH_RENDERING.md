@@ -78,7 +78,7 @@ B_{\max}=\mathrm{max\_bins}
 ```
 ````
 
-Prefer `\mathrm{...}` for identifiers and `\operatorname{...}` for named mathematical operators.
+Use `\mathrm{...}` for code-like identifiers and named functions that need roman text. Do **not** use `\operatorname{...}`: GitHub's math renderer rejects that macro in repository Markdown.
 
 ### Multi-line derivations
 
@@ -92,6 +92,26 @@ F_j &= (1-w)S_j+wP_j.
 \end{aligned}
 ```
 ````
+
+## GitHub portability
+
+The source notation must render in both GitHub Markdown and the MkDocs site. GitHub applies a stricter TeX safety policy than the local MathJax site.
+
+Known forbidden source macro:
+
+- `\\operatorname{...}`
+
+Use a portable roman-name form instead:
+
+````markdown
+```math
+B_h=\\min\\left(u,\\max\\left(4,\\min\\left(20,\\mathrm{round}(\\log_2(\\max(n_f,2)))\\right)\\right)\\right)
+```
+````
+
+Likewise, use `\\mathrm{clip}`, `\\mathrm{Var}`, `\\mathrm{sd}`, and `\\mathrm{finfo}` instead of wrapping those names in `\\operatorname`.
+
+CI scans real inline/display mathematics and rejects forbidden GitHub macros before the documentation is merged.
 
 ## Browser behavior
 

@@ -43,7 +43,7 @@ p_{N,fb}=\frac{N_b^{(-f)}+\alpha}{N^{(-f)}+\alpha B}.
 The fold-specific WOE is
 
 ```math
-w_{fb}=\operatorname{clip}\left(\log\frac{p_{E,fb}}{p_{N,fb}},-c,c\right),
+w_{fb}=\mathrm{clip}\left(\log\frac{p_{E,fb}}{p_{N,fb}},-c,c\right),
 ```
 
 where $c=\text{woe\_clip}$, defaulting to 8. A bin with zero training observations after fold exclusion is assigned WOE zero.
@@ -105,7 +105,7 @@ The selected $\alpha$ minimizes $L$.
 After tuning, the production mapping is recomputed from all training observations. With full-data event and non-event distributions $p_{E,b}$ and $p_{N,b}$,
 
 ```math
-WOE_b=\operatorname{clip}\left(\log\frac{p_{E,b}}{p_{N,b}},-c,c\right),
+WOE_b=\mathrm{clip}\left(\log\frac{p_{E,b}}{p_{N,b}},-c,c\right),
 ```
 
 ```math
@@ -193,7 +193,7 @@ p_{\neg c,fb}=\frac{R_{bc}^{(-f)}+\alpha}{R_c^{(-f)}+\alpha B},
 ```
 
 ```math
-w_{fbc}=\operatorname{clip}\left(\log\frac{p_{c,fb}}{p_{\neg c,fb}},-c_w,c_w\right).
+w_{fbc}=\mathrm{clip}\left(\log\frac{p_{c,fb}}{p_{\neg c,fb}},-c_w,c_w\right).
 ```
 
 Each observation produces a vector

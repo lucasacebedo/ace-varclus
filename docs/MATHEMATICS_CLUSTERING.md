@@ -32,7 +32,7 @@ where $v_1$ is the first row of $V^\top$. If SVD fails numerically, the row-wise
 
 ## 13. Screening
 
-Let $q_j$ be the original-feature predictive quality and $v_j=\operatorname{Var}(h_j)$.
+Let $q_j$ be the original-feature predictive quality and $v_j=\mathrm{Var}(h_j)$.
 
 ### 13.1 All missing
 
@@ -95,7 +95,7 @@ R=\frac1n Z^\top Z.
 The implementation then symmetrizes, clips entries to $[-1,1]$, and sets the diagonal exactly to one:
 
 ```math
-R\leftarrow\operatorname{clip}\left(\frac{R+R^\top}{2},-1,1\right),\qquad R_{jj}=1.
+R\leftarrow\mathrm{clip}\left(\frac{R+R^\top}{2},-1,1\right),\qquad R_{jj}=1.
 ```
 
 ## 15. Cluster eigensystem and split criterion

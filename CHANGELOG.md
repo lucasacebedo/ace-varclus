@@ -15,6 +15,7 @@
 - Raised the documentation stack to Material for MkDocs 9.8.2+ and PyMdown Extensions 11.0.1+.
 - Added repository-wide mathematical-source normalization, local-link validation, and exact source-to-rendered equation parity checks.
 - Added responsive and print-safe styling for long mathematical expressions.
+- Replaced GitHub-blocked `\\operatorname{...}` uses with portable `\\mathrm{...}` notation and added a CI guard for forbidden GitHub math macros.
 
 ## 0.3.0-alpha.1 — 2026-12-07
 

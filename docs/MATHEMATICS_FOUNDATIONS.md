@@ -16,7 +16,7 @@ Let:
 - $Z\in\mathbb{R}^{n\times q}$ be the encoded matrix;
 - $H\in\mathbb{R}^{n\times p}$ be the one-vector-per-original-feature clustering representation;
 - $R\in\mathbb{R}^{p_a\times p_a}$ be the correlation matrix of the $p_a$ active variables remaining after screening;
-- $\epsilon=\operatorname{finfo}(\text{float64}).\text{eps}$ be the numerical floor used in divisions and logarithms.
+- $\epsilon=\mathrm{finfo}(\text{float64}).\text{eps}$ be the numerical floor used in divisions and logarithms.
 
 For supervised encodings, each observation $i$ has a fold assignment $f(i)\in\{0,\ldots,K-1\}$ and a feature-bin code $b_j(i)\in\{0,\ldots,B_j-1\}$.
 
@@ -126,7 +126,7 @@ Let $n_f$ be the number of finite observations and $u$ the number of distinct fi
 With `max_bins="auto"`, the heuristic candidate is
 
 ```math
-B_h = \min\left(u,\max\left(4,\min\left(20,\operatorname{round}(\log_2(\max(n_f,2)))\right)\right)\right).
+B_h = \min\left(u,\max\left(4,\min\left(20,\mathrm{round}(\log_2(\max(n_f,2)))\right)\right)\right).
 ```
 
 Candidate sets are:
@@ -206,7 +206,7 @@ The scale is selected as:
 s =
 \begin{cases}
 s_{IQR}, & s_{IQR}>\epsilon,\\
-\operatorname{sd}(x), & s_{IQR}\le\epsilon\text{ and }\operatorname{sd}(x)>\epsilon,\\
+\mathrm{sd}(x), & s_{IQR}\le\epsilon\text{ and }\mathrm{sd}(x)>\epsilon,\\
 1, & \text{otherwise}.
 \end{cases}
 ```
@@ -238,7 +238,7 @@ is emitted.
 The target-free quality diagnostic is
 
 ```math
-q_j=\operatorname{Var}(z_j).
+q_j=\mathrm{Var}(z_j).
 ```
 
 ### 7.2 Categorical variables

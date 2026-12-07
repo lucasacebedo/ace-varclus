@@ -13,7 +13,7 @@ q_{0.75}=Q_{0.75}(\{q_j:q_j>10^{-9}\}).
 Signal strength is
 
 ```math
-s=\operatorname{clip}\left(\frac{q_{0.75}}{0.05},0,1\right).
+s=\mathrm{clip}\left(\frac{q_{0.75}}{0.05},0,1\right).
 ```
 
 Let $r_j$ be the average percentile rank of $q_j$ across all original features. Zero-quality features are forced to rank zero. Final predictive score is
