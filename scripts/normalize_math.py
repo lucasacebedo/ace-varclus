@@ -17,6 +17,19 @@ from pathlib import Path
 FENCE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 SINGLE_DOLLAR_RE = re.compile(r"^(?P<indent>[ \t]*)\$\$(?P<body>.+?)\$\$[ \t]*$")
 SINGLE_SQUARE_RE = re.compile(r"^(?P<indent>[ \t]*)\\\[(?P<body>.+?)\\\][ \t]*$")
+EXCLUDED_DIRS = {
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "build",
+    "dist",
+    "htmlcov",
+    "site",
+    "target",
+    "venv",
+}
 
 
 @dataclass(frozen=True)
@@ -26,13 +39,16 @@ class Fence:
 
 
 def markdown_files(root: Path) -> list[Path]:
-    candidates = [
-        root / "README.md",
-        root / "CONTRIBUTING.md",
-        root / "benchmarks" / "README.md",
-    ]
-    candidates.extend(sorted((root / "docs").rglob("*.md")))
-    return [path for path in candidates if path.is_file()]
+    """Return repository Markdown sources, excluding generated/vendor trees."""
+
+    files: list[Path] = []
+    for path in root.rglob("*.md"):
+        relative = path.relative_to(root)
+        if any(part in EXCLUDED_DIRS for part in relative.parts):
+            continue
+        if path.is_file():
+            files.append(path)
+    return sorted(files)
 
 
 def split_line(line: str) -> tuple[str, str]:
@@ -156,8 +172,9 @@ def main() -> int:
     changed: list[Path] = []
     errors: list[str] = []
     root = args.root.resolve()
+    files = markdown_files(root)
 
-    for path in markdown_files(root):
+    for path in files:
         original = path.read_text(encoding="utf-8")
         try:
             normalized = normalize_text(original, source=str(path.relative_to(root)))
@@ -182,7 +199,7 @@ def main() -> int:
         return 1
 
     action = "normalized" if args.write else "checked"
-    print(f"{action} {len(markdown_files(root))} Markdown files; changed {len(changed)}")
+    print(f"{action} {len(files)} Markdown files; changed {len(changed)}")
     return 0
 
 

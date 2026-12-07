@@ -11,15 +11,15 @@ window.MathJax = {
   },
 };
 
-document$.subscribe(({ body }) => {
+document$.subscribe(() => {
   if (!window.MathJax || !MathJax.typesetPromise) {
     return;
   }
 
   MathJax.startup.output.clearCache();
-  MathJax.typesetClear([body]);
+  MathJax.typesetClear();
   MathJax.texReset();
-  MathJax.typesetPromise([body]).catch((error) => {
+  MathJax.typesetPromise().catch((error) => {
     console.error("MathJax rendering failed", error);
   });
 });
