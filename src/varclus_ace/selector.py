@@ -181,7 +181,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.device_ = self.cluster_model_.device
         self.backend_reason_ = self.cluster_model_.backend_reason
         self.native_available_ = native_available()
-        self.gpu_available_ = self.backend_ == "gpu"
+        self.gpu_used_ = self.backend_ == "gpu"
         self._select_representatives(y)
 
         if self.output == "original":
@@ -475,7 +475,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "device": self.device_,
             "backend_reason": self.backend_reason_,
             "native_available": bool(self.native_available_),
-            "gpu_available": bool(self.gpu_available_),
+            "gpu_used": bool(self.gpu_used_),
             "output": self.output,
         }
 

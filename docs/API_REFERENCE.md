@@ -144,7 +144,7 @@ Returns a copy of the complete original-feature diagnostic DataFrame, including 
 | `device_` | GPU device/backend description when GPU execution was used, otherwise `None`. |
 | `backend_reason_` | Planner/fallback explanation when applicable. |
 | `native_available_` | Whether the compiled extension was available. |
-| `gpu_available_` | In 0.4 alpha, whether GPU execution was actually selected for this fit. Use `gpu_info()` for explicit device discovery. |
+| `gpu_used_` | Whether this fit actually executed the GPU correlation backend. Use `gpu_info()` for explicit device discovery. |
 | `signal_strength_` | Normalized strength derived from the upper quartile of positive OOF gains. |
 | `supervised_weight_` | Resolved predictive weight. |
 | `representatives_per_cluster_` | Dictionary from cluster ID to selected count. |

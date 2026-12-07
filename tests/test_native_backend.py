@@ -55,7 +55,7 @@ def test_selector_reports_backend_telemetry():
     assert selector.backend_ == "rust"
     assert selector.native_available_ is True
     assert selector.diagnostics_["backend"] == "rust"
-    assert "gpu_available" in selector.diagnostics_
+    assert "gpu_used" in selector.diagnostics_
 
 
 def test_gpu_info_has_stable_schema():
