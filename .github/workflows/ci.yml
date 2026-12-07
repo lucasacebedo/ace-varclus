@@ -1,5 +1,9 @@
 name: ci
 
+permissions:
+  contents: read
+  pull-requests: write
+
 on:
   push:
     branches: [main]
@@ -31,5 +35,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.87.0
         with:
           components: rustfmt, clippy
-      - run: cargo check --manifest-path rust/Cargo.toml --all-targets
-      - run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+      - name: Cargo check
+        id: cargo_check
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check --manifest-path rust/Cargo.toml --all-targets 2>&1 | tee rust-check.log
+      - name: Report Rust compiler failure
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo '### Rust compiler output'
+            echo
+            echo '```text'
+            tail -n 160 rust-check.log
+            echo '```'
+          } > rust-comment.md
+          gh pr comment ${{ github.event.pull_request.number }} --body-file rust-comment.md
+      - if: success()
+        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
