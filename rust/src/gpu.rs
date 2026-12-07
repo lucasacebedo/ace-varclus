@@ -21,7 +21,7 @@ struct Params {
 }
 
 fn instance() -> wgpu::Instance {
-    wgpu::Instance::new(&wgpu::InstanceDescriptor::new_without_display_handle())
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
 }
 
 async fn adapter() -> Result<wgpu::Adapter, String> {
