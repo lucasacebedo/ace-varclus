@@ -9,6 +9,7 @@ import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted, validate_data
 
+from ._backend import gpu_info, native_available
 from .clustering import ClusterModel, cluster_variables
 from .preprocessing import MixedDataEncoder
 
@@ -41,6 +42,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         representatives_per_cluster: int | str = "auto",
         supervised_weight: float | str = "auto",
         quality: str = "auto",
+        backend: str = "auto",
         screening: str = "auto",
         output: str = "encoded",
         categorical_features: list[str | int] | None = None,
@@ -66,6 +68,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.representatives_per_cluster = representatives_per_cluster
         self.supervised_weight = supervised_weight
         self.quality = quality
+        self.backend = backend
         self.screening = screening
         self.output = output
         self.categorical_features = categorical_features
@@ -168,11 +171,17 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             max_clusters=self.max_clusters,
             quality=self.quality_,
             feature_names=list(self.active_features_),
+            backend=self.backend,
         )
         self.cluster_model_ = self._remap_cluster_model(
             local_model,
             self.active_feature_indices_,
         )
+        self.backend_ = self.cluster_model_.backend
+        self.device_ = self.cluster_model_.device
+        self.backend_reason_ = self.cluster_model_.backend_reason
+        self.native_available_ = native_available()
+        self.gpu_available_ = bool(gpu_info()["available"])
         self._select_representatives(y)
 
         if self.output == "original":
@@ -293,6 +302,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             correlation=model.correlation,
             feature_table=table,
             cluster_table=model.cluster_table.copy(),
+            backend=model.backend,
+            device=model.device,
+            backend_reason=model.backend_reason,
         )
 
     def _select_representatives(self, y: Any | None) -> None:
@@ -440,6 +452,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "encoding": self.preprocessor_.mode_,
             "optimization": self.preprocessor_.optimization_,
             "quality": self.quality_,
+            "backend": self.backend_,
             "screening": self.screening,
             "max_second_eigenvalue": threshold,
             "representatives_per_cluster": representatives,
@@ -458,6 +471,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "target_type": self.preprocessor_.target_type_,
             "encoding_mode": self.preprocessor_.mode_,
             "quality": self.quality_,
+            "backend": self.backend_,
+            "device": self.device_,
+            "backend_reason": self.backend_reason_,
+            "native_available": bool(self.native_available_),
+            "gpu_available": bool(self.gpu_available_),
             "output": self.output,
         }
 
@@ -579,6 +597,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             raise ValueError(
                 "quality must be 'auto', 'fast', 'balanced', or 'exact'."
             )
+        if self.backend not in {"auto", "python", "rust", "gpu"}:
+            raise ValueError("backend must be 'auto', 'python', 'rust', or 'gpu'.")
         if self.screening not in {"auto", "none"}:
             raise ValueError("screening must be 'auto' or 'none'.")
         if (

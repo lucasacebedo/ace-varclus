@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ._backend import correlation_matrix
+
 _EPS = np.finfo(np.float64).eps
 
 
@@ -17,6 +19,9 @@ class ClusterModel:
     correlation: np.ndarray
     feature_table: pd.DataFrame
     cluster_table: pd.DataFrame
+    backend: str = "python"
+    device: str | None = None
+    backend_reason: str | None = None
 
 
 def _safe_correlation(X: np.ndarray) -> np.ndarray:
@@ -177,11 +182,12 @@ def cluster_variables(
     max_clusters: int | None = None,
     quality: str = "balanced",
     feature_names: list[str] | np.ndarray | None = None,
+    backend: str = "auto",
 ) -> ClusterModel:
     """Create a divisive variable clustering model from a numeric matrix."""
     if quality not in {"fast", "balanced", "exact"}:
         raise ValueError("quality must be 'fast', 'balanced', or 'exact'.")
-    corr = _safe_correlation(X)
+    corr, decision = correlation_matrix(X, backend=backend)
     n_features = corr.shape[0]
     names = (
         [str(value) for value in feature_names]
@@ -189,7 +195,12 @@ def cluster_variables(
         else [f"x{i}" for i in range(n_features)]
     )
     if n_features == 0:
-        return ClusterModel([], corr, pd.DataFrame(), pd.DataFrame())
+        return ClusterModel(
+            [], corr, pd.DataFrame(), pd.DataFrame(),
+            backend=decision.actual,
+            device=decision.device,
+            backend_reason=decision.reason,
+        )
 
     clusters: list[list[int]] = [list(range(n_features))]
     while True:
@@ -265,4 +276,7 @@ def cluster_variables(
         correlation=corr,
         feature_table=pd.DataFrame(rows).sort_values("feature_index").reset_index(drop=True),
         cluster_table=pd.DataFrame(cluster_rows),
+        backend=decision.actual,
+        device=decision.device,
+        backend_reason=decision.reason,
     )

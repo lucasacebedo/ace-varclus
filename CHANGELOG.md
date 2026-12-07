@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.4.0-alpha.1 — 2026-12-07
+
+- Added a PyO3/maturin native extension using Rust 2024.
+- Added a parallel Rust CPU correlation kernel using Rayon.
+- Added a real cross-platform GPU correlation kernel using wgpu compute shaders.
+- Added Metal execution on supported macOS devices and DX12/Vulkan execution on supported Windows/Linux devices through wgpu.
+- Added `backend="auto" | "python" | "rust" | "gpu"` to `VarClusACE`.
+- Made native Rust CPU the default correlation path when the extension is installed.
+- Added conservative automatic GPU dispatch for sufficiently large correlation workloads.
+- Added strict GPU semantics: `backend="gpu"` raises if a usable hardware adapter is unavailable.
+- Added backend/device telemetry to fitted estimators and diagnostics.
+- Preserved the NumPy reference backend for parity testing and source-only fallback.
+- No universal speedup claim is attached to this alpha; GPU break-even and end-to-end gains remain benchmark-gated.
+
+
 ### Documentation
 
 - Added a complete documentation portal and MkDocs configuration.
