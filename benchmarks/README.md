@@ -36,3 +36,7 @@ Every committed result should include:
 Benchmark the complete fit/transform workflow, not only isolated kernels. Native or GPU results must include transfer, allocation, compilation/warm-up, and fallback behavior.
 
 See [Performance documentation](../docs/PERFORMANCE.md) for complexity, current historical results, and acceptance gates.
+
+## Eigenpair reuse
+
+`benchmark_eigenpair_reuse.py` times `quality="exact"` on the current tree. The paired before/after record for that run and for the 500,000×20 mixed case is `results/eigenpair_reuse_2026-12-07.json`. Those numbers are one machine and one change. They are not a universal speedup.

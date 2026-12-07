@@ -386,6 +386,39 @@ def test_own_and_nearest_r2_follow_the_fitted_component() -> None:
                 assert 0.0 <= float(table.loc[feature, "rs_nearest"]) <= 1.0
 
 
+def test_each_ordered_cluster_is_decomposed_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from varclus_ace import clustering as clustering_mod
+
+    formed: list[tuple[int, ...]] = []
+    real_sub = clustering_mod._take_submatrix
+
+    def spy_sub(matrix, cluster):
+        formed.append(tuple(cluster))
+        return real_sub(matrix, cluster)
+
+    eig_widths: list[int] = []
+    real_eigh = np.linalg.eigh
+
+    def spy_eigh(matrix, *args, **kwargs):
+        eig_widths.append(int(matrix.shape[0]))
+        return real_eigh(matrix, *args, **kwargs)
+
+    monkeypatch.setattr(clustering_mod, "_take_submatrix", spy_sub)
+    monkeypatch.setattr(np.linalg, "eigh", spy_eigh)
+    values = np.random.default_rng(19).normal(size=(60, 12))
+    cluster_variables(
+        values,
+        backend="python",
+        quality="exact",
+        max_second_eigenvalue=0.0,
+        max_clusters=4,
+    )
+
+    assert formed
+    assert len(formed) == len(set(formed))
+    assert eig_widths == [len(members) for members in formed if len(members) > 1]
+
+
 def test_empty_matrix_scores_zero_columns() -> None:
     model = cluster_variables(np.empty((4, 0)), backend="python")
     assert model.clusters == []

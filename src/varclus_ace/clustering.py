@@ -77,20 +77,109 @@ def _safe_correlation(X: np.ndarray) -> np.ndarray:
     return corr
 
 
-def _eigendecomposition(sub_corr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    if sub_corr.shape[0] == 1:
+@dataclass
+class _ClusterFactors:
+    """Submatrix of one ordered cluster, formed once, and its lazy eigenpair.
+
+    ``top_values`` and ``top_vectors`` follow ``_eigendecomposition``. The
+    dominant vector and value follow ``_leading_component`` (``argmax`` on the
+    same ``eigh`` result). Both extractions stay on that single decomposition.
+    """
+
+    sub: np.ndarray
+    trace: float
+    centroid_vector: np.ndarray
+    centroid_quad: float
+    top_values: np.ndarray | None = None
+    top_vectors: np.ndarray | None = None
+    dominant_vector: np.ndarray | None = None
+    dominant_value: float | None = None
+    dominant_quad: float | None = None
+
+
+def _take_submatrix(matrix: np.ndarray, cluster: list[int]) -> np.ndarray:
+    if len(cluster) == 1:
+        value = float(matrix[cluster[0], cluster[0]])
+        return np.array([[value]], dtype=np.float64)
+    return matrix[np.ix_(cluster, cluster)]
+
+
+def _centroid_from_submatrix(sub: np.ndarray) -> tuple[np.ndarray, float]:
+    width = sub.shape[0]
+    vector = np.full(width, 1.0 / np.sqrt(width), dtype=np.float64)
+    if width == 1:
+        return vector, float(sub[0, 0])
+    return vector, float(vector @ sub @ vector)
+
+
+def _cluster_factors(
+    matrix: np.ndarray,
+    cluster: list[int],
+    cache: dict[tuple[int, ...], _ClusterFactors] | None,
+) -> _ClusterFactors:
+    key = tuple(cluster)
+    if cache is not None and key in cache:
+        return cache[key]
+    sub = _take_submatrix(matrix, cluster)
+    centroid_vector, centroid_quad = _centroid_from_submatrix(sub)
+    factors = _ClusterFactors(
+        sub=sub,
+        trace=float(np.trace(sub)),
+        centroid_vector=centroid_vector,
+        centroid_quad=centroid_quad,
+    )
+    if cache is not None:
+        cache[key] = factors
+    return factors
+
+
+def _eigen_from_submatrix(
+    sub: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Top-two eigenpairs plus the argmax dominant pair, from one ``eigh``."""
+    if sub.shape[0] == 1:
+        value = float(sub[0, 0])
         return (
-            np.asarray([float(sub_corr[0, 0]), 0.0]),
+            np.asarray([value, 0.0]),
             np.asarray([[1.0, 0.0]]),
+            np.asarray([1.0]),
+            value,
         )
-    vals, vecs = np.linalg.eigh(sub_corr)
-    order = np.argsort(vals)[::-1]
-    vals = vals[order]
-    vecs = vecs[:, order]
-    if vals.size == 1:
-        vals = np.append(vals, 0.0)
-        vecs = np.column_stack([vecs, np.zeros(vecs.shape[0])])
-    return vals[:2], vecs[:, :2]
+    values, vectors = np.linalg.eigh(sub)
+    order = np.argsort(values)[::-1]
+    ordered_values = values[order]
+    ordered_vectors = vectors[:, order]
+    if ordered_values.size == 1:
+        ordered_values = np.append(ordered_values, 0.0)
+        ordered_vectors = np.column_stack(
+            [ordered_vectors, np.zeros(ordered_vectors.shape[0])]
+        )
+    index = int(np.argmax(values))
+    return (
+        ordered_values[:2],
+        ordered_vectors[:, :2],
+        vectors[:, index],
+        float(values[index]),
+    )
+
+
+def _ensure_eigen(factors: _ClusterFactors) -> _ClusterFactors:
+    if factors.top_values is not None:
+        return factors
+    top_values, top_vectors, dominant_vector, dominant_value = _eigen_from_submatrix(
+        factors.sub
+    )
+    factors.top_values = top_values
+    factors.top_vectors = top_vectors
+    factors.dominant_vector = dominant_vector
+    factors.dominant_value = dominant_value
+    factors.dominant_quad = float(dominant_vector.T @ factors.sub @ dominant_vector)
+    return factors
+
+
+def _eigendecomposition(sub_corr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    values, vectors, _, _ = _eigen_from_submatrix(sub_corr)
+    return values, vectors
 
 
 def _quartimax_two(loadings: np.ndarray) -> np.ndarray:
@@ -114,14 +203,19 @@ def _component_correlations(sub_corr: np.ndarray, vector: np.ndarray) -> np.ndar
     return (sub_corr @ vector) / np.sqrt(variance)
 
 
-def _initial_split(corr: np.ndarray, cluster: list[int]) -> tuple[list[int], list[int]]:
-    sub = corr[np.ix_(cluster, cluster)]
-    _, vectors = _eigendecomposition(sub)
-    rotated = _quartimax_two(vectors)
+def _initial_split(
+    corr: np.ndarray,
+    cluster: list[int],
+    cache: dict[tuple[int, ...], _ClusterFactors] | None = None,
+) -> tuple[list[int], list[int]]:
+    factors = _ensure_eigen(_cluster_factors(corr, cluster, cache))
+    sub = factors.sub
+    rotated = _quartimax_two(factors.top_vectors)
     c1 = np.abs(_component_correlations(sub, rotated[:, 0]))
     c2 = np.abs(_component_correlations(sub, rotated[:, 1]))
-    left = [feature for feature, first, second in zip(cluster, c1, c2) if first >= second]
-    right = [feature for feature, first, second in zip(cluster, c1, c2) if first < second]
+    pairs = list(zip(cluster, c1, c2, strict=True))
+    left = [feature for feature, first, second in pairs if first >= second]
+    right = [feature for feature, first, second in pairs if first < second]
     if not left or not right:
         order = np.argsort(c1 - c2)
         midpoint = max(1, len(order) // 2)
@@ -130,33 +224,34 @@ def _initial_split(corr: np.ndarray, cluster: list[int]) -> tuple[list[int], lis
     return left, right
 
 
-def _leading_component(matrix: np.ndarray, cluster: list[int]) -> tuple[np.ndarray, float]:
-    if len(cluster) == 1:
-        return np.asarray([1.0]), float(matrix[cluster[0], cluster[0]])
-    sub = matrix[np.ix_(cluster, cluster)]
-    vals, vecs = np.linalg.eigh(sub)
-    idx = int(np.argmax(vals))
-    return vecs[:, idx], float(vals[idx])
+def _leading_component(
+    matrix: np.ndarray,
+    cluster: list[int],
+    cache: dict[tuple[int, ...], _ClusterFactors] | None = None,
+) -> tuple[np.ndarray, float]:
+    factors = _ensure_eigen(_cluster_factors(matrix, cluster, cache))
+    return factors.dominant_vector, float(factors.dominant_value)
 
 
-def _centroid_component(matrix: np.ndarray, cluster: list[int]) -> tuple[np.ndarray, float]:
+def _centroid_component(
+    matrix: np.ndarray,
+    cluster: list[int],
+    cache: dict[tuple[int, ...], _ClusterFactors] | None = None,
+) -> tuple[np.ndarray, float]:
     """Unit vector of equal weights, and the variance it explains."""
-    width = len(cluster)
-    vector = np.full(width, 1.0 / np.sqrt(width), dtype=np.float64)
-    if width == 1:
-        return vector, float(matrix[cluster[0], cluster[0]])
-    sub = matrix[np.ix_(cluster, cluster)]
-    return vector, float(vector @ sub @ vector)
+    factors = _cluster_factors(matrix, cluster, cache)
+    return factors.centroid_vector, factors.centroid_quad
 
 
 def _cluster_component(
     matrix: np.ndarray,
     cluster: list[int],
     component: str,
+    cache: dict[tuple[int, ...], _ClusterFactors] | None = None,
 ) -> tuple[np.ndarray, float]:
     if component == "centroid":
-        return _centroid_component(matrix, cluster)
-    return _leading_component(matrix, cluster)
+        return _centroid_component(matrix, cluster, cache)
+    return _leading_component(matrix, cluster, cache)
 
 
 def _objective(
@@ -164,12 +259,27 @@ def _objective(
     left: list[int],
     right: list[int],
     component: str = "principal",
+    cache: dict[tuple[int, ...], _ClusterFactors] | None = None,
 ) -> float:
     total = 0.0
     for cluster in (left, right):
         if cluster:
-            total += _cluster_component(matrix, cluster, component)[1]
+            total += _cluster_component(matrix, cluster, component, cache)[1]
     return total
+
+
+def _score_component(
+    matrix: np.ndarray,
+    cluster: list[int],
+    component: str,
+    cache: dict[tuple[int, ...], _ClusterFactors] | None,
+) -> tuple[np.ndarray, float]:
+    """Component vector and ``vᵀ S v`` used as the R² denominator."""
+    factors = _cluster_factors(matrix, cluster, cache)
+    if component == "centroid":
+        return factors.centroid_vector, factors.centroid_quad
+    factors = _ensure_eigen(factors)
+    return factors.dominant_vector, float(factors.dominant_quad)
 
 
 def _refine_split(
@@ -180,29 +290,24 @@ def _refine_split(
     quality: str,
     component: str = "principal",
     max_iter: int = 30,
+    cache: dict[tuple[int, ...], _ClusterFactors] | None = None,
 ) -> tuple[list[int], list[int]]:
     all_features = left + right
     for _ in range(max_iter):
         old = (tuple(sorted(left)), tuple(sorted(right)))
-        left_vector, _ = _cluster_component(corr, left, component)
-        right_vector, _ = _cluster_component(corr, right, component)
+        left_vector, left_quad = _score_component(corr, left, component, cache)
+        right_vector, right_quad = _score_component(corr, right, component, cache)
+        left_scale = max(left_quad, _EPS)
+        right_scale = max(right_quad, _EPS)
 
         left_scores: dict[int, float] = {}
         right_scores: dict[int, float] = {}
         for feature in all_features:
             corr_left = corr[np.ix_([feature], left)].ravel()
-            var_left = float(
-                left_vector.T @ corr[np.ix_(left, left)] @ left_vector
-            )
-            left_scores[feature] = (
-                float(corr_left @ left_vector) ** 2 / max(var_left, _EPS)
-            )
+            left_scores[feature] = float(corr_left @ left_vector) ** 2 / left_scale
             corr_right = corr[np.ix_([feature], right)].ravel()
-            var_right = float(
-                right_vector.T @ corr[np.ix_(right, right)] @ right_vector
-            )
             right_scores[feature] = (
-                float(corr_right @ right_vector) ** 2 / max(var_right, _EPS)
+                float(corr_right @ right_vector) ** 2 / right_scale
             )
 
         proposed_left = [f for f in all_features if left_scores[f] >= right_scores[f]]
@@ -211,7 +316,7 @@ def _refine_split(
             left, right = proposed_left, proposed_right
 
         if quality in {"balanced", "exact"}:
-            current = _objective(corr, left, right, component)
+            current = _objective(corr, left, right, component, cache)
             ambiguity = sorted(
                 all_features,
                 key=lambda f: abs(left_scores[f] - right_scores[f]),
@@ -231,7 +336,7 @@ def _refine_split(
                     else:
                         continue
                     candidate = _objective(
-                        corr, candidate_left, candidate_right, component
+                        corr, candidate_left, candidate_right, component, cache
                     )
                     if candidate > current + 1e-10:
                         left, right, current = candidate_left, candidate_right, candidate
@@ -331,20 +436,17 @@ def _resolve_split_controls(
 
 
 def _explained_proportion(
-    matrix: np.ndarray,
-    cluster: list[int],
-    vals: np.ndarray,
+    factors: _ClusterFactors,
     component: str,
 ) -> float:
-    sub = matrix[np.ix_(cluster, cluster)]
     if component == "centroid":
-        explained = _centroid_component(matrix, cluster)[1]
+        explained = factors.centroid_quad
     else:
-        explained = float(vals[0])
-    total = float(np.trace(sub))
-    if total <= _EPS:
+        _ensure_eigen(factors)
+        explained = float(factors.top_values[0])
+    if factors.trace <= _EPS:
         return 0.0
-    return float(explained / total)
+    return float(explained / factors.trace)
 
 
 def _squared_correlation(
@@ -352,11 +454,11 @@ def _squared_correlation(
     feature: int,
     members: list[int],
     vector: np.ndarray,
+    component_variance: float,
 ) -> float:
     if not members:
         return 0.0
     covariance = float(matrix[feature, members] @ vector)
-    component_variance = float(vector @ matrix[np.ix_(members, members)] @ vector)
     variable_variance = float(matrix[feature, feature])
     if variable_variance <= _EPS or component_variance <= _EPS:
         return 0.0
@@ -437,6 +539,7 @@ def cluster_variables(
         average_variance=average_variance,
     )
     legacy_tables = component == "principal" and matrix == "correlation"
+    factor_cache: dict[tuple[int, ...], _ClusterFactors] = {}
 
     def _finish(clusters: list[list[int]]) -> ClusterModel:
         return _assemble_model(
@@ -453,6 +556,7 @@ def cluster_variables(
             decision_reason=decision.reason,
             max_second_eigenvalue=resolved_maxeigen if maxeigen_active else None,
             proportion=resolved_proportion if proportion_active else None,
+            factor_cache=factor_cache,
         )
 
     if n_features == 0:
@@ -467,13 +571,12 @@ def cluster_variables(
         for idx, cluster in enumerate(clusters):
             if len(cluster) <= 1:
                 continue
-            sub = corr[np.ix_(cluster, cluster)]
-            vals, _ = _eigendecomposition(sub)
-            second = float(vals[1])
+            factors = _ensure_eigen(_cluster_factors(corr, cluster, factor_cache))
+            second = float(factors.top_values[1])
             if maxeigen_active and second > resolved_maxeigen:
                 eig_candidates.append((second, idx))
             if proportion_active:
-                explained = _explained_proportion(corr, cluster, vals, component)
+                explained = _explained_proportion(factors, component)
                 if explained < resolved_proportion:
                     prop_candidates.append((explained, idx))
         if maxeigen_active and eig_candidates:
@@ -483,9 +586,14 @@ def cluster_variables(
         else:
             break
         source = clusters.pop(split_idx)
-        left, right = _initial_split(corr, source)
+        left, right = _initial_split(corr, source, factor_cache)
         left, right = _refine_split(
-            corr, left, right, quality=quality, component=component
+            corr,
+            left,
+            right,
+            quality=quality,
+            component=component,
+            cache=factor_cache,
         )
         clusters.insert(split_idx, left)
         clusters.append(right)
@@ -508,16 +616,17 @@ def _assemble_model(
     decision_reason: str | None,
     max_second_eigenvalue: float | None,
     proportion: float | None,
+    factor_cache: dict[tuple[int, ...], _ClusterFactors],
 ) -> ClusterModel:
     n_features = corr.shape[0]
     coefficients = np.zeros((n_features, len(clusters)), dtype=np.float64)
     if legacy_tables:
         rows, cluster_rows = _legacy_principal_correlation_tables(
-            clusters, corr, names, coefficients
+            clusters, corr, names, coefficients, factor_cache
         )
     else:
         rows, cluster_rows = _component_tables(
-            clusters, corr, names, component, coefficients
+            clusters, corr, names, component, coefficients, factor_cache
         )
     feature_table = (
         pd.DataFrame(rows).sort_values("feature_index").reset_index(drop=True)
@@ -547,15 +656,17 @@ def _legacy_principal_correlation_tables(
     corr: np.ndarray,
     names: list[str],
     coefficients: np.ndarray,
+    cache: dict[tuple[int, ...], _ClusterFactors],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    cluster_components: list[tuple[np.ndarray, float]] = [
-        _leading_component(corr, cluster) for cluster in clusters
+    factors = [
+        _ensure_eigen(_cluster_factors(corr, cluster, cache)) for cluster in clusters
     ]
+    sigmas = [np.sqrt(max(float(item.dominant_quad), _EPS)) for item in factors]
     rows: list[dict[str, Any]] = []
     for cluster_id, cluster in enumerate(clusters):
-        vector, variance = cluster_components[cluster_id]
-        sub = corr[np.ix_(cluster, cluster)]
-        sigma = np.sqrt(max(float(vector.T @ sub @ vector), _EPS))
+        vector = factors[cluster_id].dominant_vector
+        variance = float(factors[cluster_id].dominant_value)
+        sigma = sigmas[cluster_id]
         for local_idx, feature in enumerate(cluster):
             coefficients[feature, cluster_id] = float(vector[local_idx])
             own_cov = float(corr[feature, cluster] @ vector)
@@ -564,13 +675,9 @@ def _legacy_principal_correlation_tables(
             for other_id, other in enumerate(clusters):
                 if other_id == cluster_id:
                     continue
-                other_vector, _ = cluster_components[other_id]
-                other_sub = corr[np.ix_(other, other)]
-                other_sigma = np.sqrt(
-                    max(float(other_vector.T @ other_sub @ other_vector), _EPS)
-                )
+                other_vector = factors[other_id].dominant_vector
                 covariance = float(corr[feature, other] @ other_vector)
-                competitors.append((covariance / other_sigma) ** 2)
+                competitors.append((covariance / sigmas[other_id]) ** 2)
             rs_nearest = max(competitors) if competitors else 0.0
             ratio = (1.0 - rs_own) / max(1.0 - rs_nearest, _EPS)
             rows.append(
@@ -589,7 +696,7 @@ def _legacy_principal_correlation_tables(
 
     cluster_rows = []
     for cluster_id, cluster in enumerate(clusters):
-        vals, _ = _eigendecomposition(corr[np.ix_(cluster, cluster)])
+        vals = factors[cluster_id].top_values
         cluster_rows.append(
             {
                 "cluster": cluster_id,
@@ -608,23 +715,48 @@ def _component_tables(
     names: list[str],
     component: str,
     coefficients: np.ndarray,
+    cache: dict[tuple[int, ...], _ClusterFactors],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    components = [
-        _cluster_component(matrix, cluster, component) for cluster in clusters
-    ]
+    factors = [_cluster_factors(matrix, cluster, cache) for cluster in clusters]
     rows: list[dict[str, Any]] = []
     for cluster_id, cluster in enumerate(clusters):
-        vector, variance = components[cluster_id]
+        item = factors[cluster_id]
+        if component == "centroid":
+            vector, variance, quad = (
+                item.centroid_vector,
+                item.centroid_quad,
+                item.centroid_quad,
+            )
+        else:
+            _ensure_eigen(item)
+            vector, variance, quad = (
+                item.dominant_vector,
+                float(item.dominant_value),
+                float(item.dominant_quad),
+            )
         for local_idx, feature in enumerate(cluster):
             coefficients[feature, cluster_id] = float(vector[local_idx])
-            rs_own = _squared_correlation(matrix, feature, cluster, vector)
+            rs_own = _squared_correlation(matrix, feature, cluster, vector, quad)
             competitors = []
-            for other_id, other in enumerate(clusters):
+            for other_id in range(len(clusters)):
                 if other_id == cluster_id:
                     continue
-                other_vector, _ = components[other_id]
+                other_factors = factors[other_id]
+                if component == "centroid":
+                    other_vector = other_factors.centroid_vector
+                    other_quad = other_factors.centroid_quad
+                else:
+                    _ensure_eigen(other_factors)
+                    other_vector = other_factors.dominant_vector
+                    other_quad = float(other_factors.dominant_quad)
                 competitors.append(
-                    _squared_correlation(matrix, feature, other, other_vector)
+                    _squared_correlation(
+                        matrix,
+                        feature,
+                        clusters[other_id],
+                        other_vector,
+                        other_quad,
+                    )
                 )
             rs_nearest = max(competitors) if competitors else 0.0
             ratio = (1.0 - rs_own) / max(1.0 - rs_nearest, _EPS)
@@ -644,16 +776,15 @@ def _component_tables(
 
     cluster_rows = []
     for cluster_id, cluster in enumerate(clusters):
-        vals, _ = _eigendecomposition(matrix[np.ix_(cluster, cluster)])
+        item = _ensure_eigen(factors[cluster_id])
+        vals = item.top_values
         cluster_rows.append(
             {
                 "cluster": cluster_id,
                 "n_features": len(cluster),
                 "eigenvalue_1": float(vals[0]),
                 "eigenvalue_2": float(vals[1]),
-                "variance_proportion": _explained_proportion(
-                    matrix, cluster, vals, component
-                ),
+                "variance_proportion": _explained_proportion(item, component),
             }
         )
     return rows, cluster_rows
