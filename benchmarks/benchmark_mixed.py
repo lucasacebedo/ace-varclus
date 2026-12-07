@@ -78,6 +78,7 @@ def main():
         "quality_resolved": selector.quality_,
         "clustering_sample_rows": selector.clustering_sample_rows_,
         "backend": selector.backend_,
+        "timings_seconds": selector.timings_,
         "selected_features": selector.selected_features_.tolist(),
     }
     print(json.dumps(result, indent=2))

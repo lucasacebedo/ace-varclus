@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+import time
 
 import numpy as np
 import pandas as pd
@@ -120,8 +121,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         return self.feature_diagnostics_.copy()
 
     def _fit_internal(self, X: Any, y: Any | None, *, return_training_output: bool) -> Any:
+        total_started = time.perf_counter()
         self._validate_params()
         validate_data(self, X, reset=True, skip_check_array=True)
+        preprocessing_started = time.perf_counter()
         self.preprocessor_ = MixedDataEncoder(
             encoding=self.encoding,
             max_bins=self.max_bins,
@@ -142,16 +145,24 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             random_state=self.random_state,
         )
         encoded = self.preprocessor_.fit_transform(X, y)
+        preprocessing_seconds = time.perf_counter() - preprocessing_started
         self.n_samples_fit_ = int(encoded.shape[0])
         self.n_features_in_ = self.preprocessor_.n_features_in_
         self.feature_names_in_ = self.preprocessor_.feature_names_in_.copy()
-        self.input_profile_ = self._profile_input(X)
 
+        profiling_started = time.perf_counter()
+        self.input_profile_ = self._profile_input(X)
+        profiling_seconds = time.perf_counter() - profiling_started
+
+        collapse_started = time.perf_counter()
         representative_matrix = self._collapse_groups(
             encoded,
             self.preprocessor_.feature_groups_,
             self.n_features_in_,
         )
+        collapse_seconds = time.perf_counter() - collapse_started
+
+        screening_started = time.perf_counter()
         self.feature_status_ = self._screen_features(representative_matrix)
         self.active_feature_indices_ = np.flatnonzero(
             np.isin(self.feature_status_, ["active", "fallback"])
@@ -161,6 +172,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             ~np.isin(self.feature_status_, ["active", "fallback"])
         ).astype(np.int64)
         self.dropped_features_ = self.feature_names_in_[self.dropped_feature_indices_]
+        screening_seconds = time.perf_counter() - screening_started
 
         self.quality_ = self._resolve_quality(
             len(self.active_feature_indices_),
@@ -173,6 +185,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             if self.max_second_eigenvalue == "auto"
             else float(self.max_second_eigenvalue)
         )
+        clustering_started = time.perf_counter()
         local_model = cluster_variables(
             clustering_matrix,
             max_second_eigenvalue=threshold,
@@ -190,12 +203,30 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.backend_reason_ = self.cluster_model_.backend_reason
         self.native_available_ = native_available()
         self.gpu_used_ = self.backend_ == "gpu"
-        self._select_representatives(y)
+        clustering_seconds = time.perf_counter() - clustering_started
 
+        selection_started = time.perf_counter()
+        self._select_representatives(y)
+        selection_seconds = time.perf_counter() - selection_started
+
+        output_started = time.perf_counter()
         if self.output == "original":
             output = self._select_original(X)
         else:
             output = encoded[:, self.selected_encoded_indices_]
+        output_seconds = time.perf_counter() - output_started
+        total_seconds = time.perf_counter() - total_started
+        self.timings_ = {
+            "preprocessing": float(preprocessing_seconds),
+            "input_profiling": float(profiling_seconds),
+            "group_collapse": float(collapse_seconds),
+            "screening": float(screening_seconds),
+            "clustering": float(clustering_seconds),
+            "selection_and_diagnostics": float(selection_seconds),
+            "output_slice": float(output_seconds),
+            "total_fit": float(total_seconds),
+        }
+        self.diagnostics_["timings_seconds"] = self.timings_.copy()
         if return_training_output:
             return output
         return self

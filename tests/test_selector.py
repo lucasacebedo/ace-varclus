@@ -88,3 +88,14 @@ def test_cloneability():
     estimator = VarClusACE(max_bins=10, quality="fast", output="encoded")
     cloned = clone(estimator)
     assert cloned.get_params() == estimator.get_params()
+
+
+def test_selector_reports_stage_timings():
+    X, y = _correlated_mixed_frame(n=300)
+    selector = VarClusACE(optimization="fast", quality="fast", n_jobs=1)
+    selector.fit(X, y)
+
+    assert selector.timings_["total_fit"] >= 0.0
+    assert selector.timings_["preprocessing"] >= 0.0
+    assert selector.timings_["clustering"] >= 0.0
+    assert selector.diagnostics_["timings_seconds"] == selector.timings_
