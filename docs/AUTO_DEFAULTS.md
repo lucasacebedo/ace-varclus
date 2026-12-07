@@ -197,3 +197,15 @@ selector.feature_status_
 selector.best_params_
 selector.diagnostics_
 ```
+
+
+## Interactive performance defaults (0.4.0a3)
+
+- `optimization="auto"` -> fast at 50k+ rows or 2M+ row-features.
+- `n_jobs=None` -> all CPU workers for large fits, one worker for small fits.
+- `quality="auto"` -> fast at 25k+ rows or >128 active features.
+- Selector `tuning_sample_size` default -> 50,000.
+- `clustering_sample_size="auto"` bounds structural correlation work to a deterministic sample; set `None` to force all rows.
+- `quality="exact"` remains available for exhaustive local-move verification.
+
+The structural sample affects only correlation estimation and variable clustering. Supervised encoding statistics, cross-fitting, and final transforms continue to use all rows.

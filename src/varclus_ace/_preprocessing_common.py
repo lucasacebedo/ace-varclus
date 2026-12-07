@@ -170,28 +170,28 @@ class _CommonMixin:
 
     def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
         finite = values[np.isfinite(values)]
-        unique = int(np.unique(finite).size)
-        if unique <= 1:
+        if finite.size == 0:
+            return [1]
+        if float(np.min(finite)) == float(np.max(finite)):
             return [1]
         if isinstance(self.max_bins, int):
-            return [max(2, min(int(self.max_bins), unique))]
+            return [max(2, int(self.max_bins))]
         heuristic = max(4, min(20, int(round(np.log2(max(finite.size, 2))))))
-        heuristic = min(heuristic, unique)
         if self.optimization_ == 'fast':
             return [heuristic]
         if self.optimization_ == 'balanced':
-            candidates = [4, 8, 12, 20]
+            candidates = [6, 12, 20]
         else:
-            candidates = [3, 4, 6, 8, 12, 16, 20, 32]
+            candidates = [4, 8, 12, 20, 32]
         candidates.append(heuristic)
-        return sorted({max(2, min(value, unique)) for value in candidates})
+        return sorted({max(2, value) for value in candidates})
 
     def _make_numeric_codes(self, values: np.ndarray, requested_bins: int) -> tuple[np.ndarray, np.ndarray, int, int | None]:
         finite_mask = np.isfinite(values)
         finite = values[finite_mask]
         if finite.size == 0:
             return (np.zeros(values.size, dtype=np.int32), np.asarray([], dtype=np.float64), 1, 0)
-        if requested_bins <= 1 or np.unique(finite).size <= 1:
+        if requested_bins <= 1 or float(np.min(finite)) == float(np.max(finite)):
             codes = np.zeros(values.size, dtype=np.int32)
             if (~finite_mask).any():
                 codes[~finite_mask] = 1
@@ -232,11 +232,11 @@ class _CommonMixin:
             categories.append(_RARE)
         mapping = {str(value): idx for idx, value in enumerate(categories)}
         rare_code = mapping.get(_RARE, -1)
-        raw = normalized.astype(str).to_numpy()
-        codes = np.fromiter((mapping.get(value, rare_code) for value in raw), dtype=np.int32, count=len(raw))
-        if (codes < 0).any():
+        mapped = normalized.map(mapping)
+        if rare_code < 0 and mapped.isna().any():
             mapping[_RARE] = len(mapping)
-            codes[codes < 0] = mapping[_RARE]
+            rare_code = mapping[_RARE]
+        codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
         return (codes, mapping, len(mapping))
 
     def _transform_feature(self, series: pd.Series, state: _FeatureState) -> np.ndarray:
@@ -261,9 +261,10 @@ class _CommonMixin:
                     codes[missing] = state.missing_bin_index
         else:
             mapping = state.category_to_bin or {}
-            normalized = series.astype('string').fillna(_MISSING).astype(str).to_numpy()
+            normalized = series.astype('string').fillna(_MISSING)
             rare_code = mapping.get(_RARE, -1)
-            codes = np.fromiter((-1 if value == _MISSING and value not in mapping else mapping.get(value, rare_code) for value in normalized), dtype=np.int32, count=len(normalized))
+            mapped = normalized.map(mapping)
+            codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
         encoding = np.asarray(state.full_encoding, dtype=np.float64)
         unknown = np.asarray(state.unknown_encoding, dtype=np.float64)
         if encoding.ndim == 1:
@@ -283,11 +284,16 @@ class _CommonMixin:
         if self.optimization != 'auto':
             raise ValueError("optimization must be 'auto', 'fast', 'balanced', or 'thorough'.")
         work = n_samples * n_features
-        if work > 50000000:
+        if n_samples >= 50_000 or work >= 2_000_000:
             return 'fast'
-        if work > 5000000:
+        if work >= 250_000:
             return 'balanced'
         return 'thorough'
+
+    def _resolve_n_jobs(self, n_samples: int, n_features: int) -> int:
+        if self.n_jobs is not None:
+            return int(self.n_jobs)
+        return -1 if n_samples * n_features >= 500_000 and n_features >= 8 else 1
 
     def _candidate_smoothing(self) -> list[float]:
         if isinstance(self.smoothing, (int, float)):

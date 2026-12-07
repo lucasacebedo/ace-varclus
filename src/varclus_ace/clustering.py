@@ -191,35 +191,27 @@ def _refine_split(
     spectral: _SpectralWorkspace,
     max_iter: int = 30,
 ) -> tuple[list[int], list[int]]:
-    all_features = left + right
-    for _ in range(max_iter):
+    all_features = np.asarray(left + right, dtype=np.int64)
+    iteration_limit = min(
+        max_iter,
+        4 if quality == "fast" else 10 if quality == "balanced" else max_iter,
+    )
+    for _ in range(iteration_limit):
         old = (tuple(sorted(left)), tuple(sorted(right)))
         left_vector, left_variance = spectral.leading(left)
         right_vector, right_variance = spectral.leading(right)
-        left_denominator = max(left_variance, _EPS)
-        right_denominator = max(right_variance, _EPS)
-
-        left_scores: dict[int, float] = {}
-        right_scores: dict[int, float] = {}
-        for feature in all_features:
-            corr_left = corr[feature, left]
-            left_scores[feature] = float(corr_left @ left_vector) ** 2 / left_denominator
-            corr_right = corr[feature, right]
-            right_scores[feature] = float(corr_right @ right_vector) ** 2 / right_denominator
-
-        proposed_left = [f for f in all_features if left_scores[f] >= right_scores[f]]
-        proposed_right = [f for f in all_features if left_scores[f] < right_scores[f]]
+        left_cov = corr[np.ix_(all_features, np.asarray(left, dtype=np.int64))] @ left_vector
+        right_cov = corr[np.ix_(all_features, np.asarray(right, dtype=np.int64))] @ right_vector
+        left_scores = (left_cov * left_cov) / max(left_variance, _EPS)
+        right_scores = (right_cov * right_cov) / max(right_variance, _EPS)
+        goes_left = left_scores >= right_scores
+        proposed_left = all_features[goes_left].tolist()
+        proposed_right = all_features[~goes_left].tolist()
         if proposed_left and proposed_right:
             left, right = proposed_left, proposed_right
-
-        if quality in {"balanced", "exact"}:
+        if quality == "exact":
             current = _objective(corr, left, right, spectral)
-            ambiguity = sorted(
-                all_features,
-                key=lambda f: abs(left_scores[f] - right_scores[f]),
-            )
-            if quality == "balanced":
-                ambiguity = ambiguity[: max(8, int(np.sqrt(len(all_features)) * 2))]
+            ambiguity = all_features[np.argsort(np.abs(left_scores - right_scores))].tolist()
             improved = True
             while improved:
                 improved = False

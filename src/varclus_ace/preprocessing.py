@@ -21,7 +21,7 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
     means, and calls without ``y`` use robust/frequency encodings.
     """
 
-    def __init__(self, *, encoding: str='auto', max_bins: int | str='auto', max_categories: int=256, min_category_count: int=2, rare_category_fraction: float=0.005, smoothing: float | str='auto', cv: int=5, optimization: str='auto', tuning_sample_size: int=250000, categorical_features: list[str | int] | None=None, numerical_features: list[str | int] | None=None, integer_as_categorical: bool | str='auto', add_missing_indicators: bool | str='auto', positive_label: Any | None=None, woe_clip: float=8.0, n_jobs: int | None=None, random_state: int | None=42, output_dtype: str | np.dtype='float32') -> None:
+    def __init__(self, *, encoding: str='auto', max_bins: int | str='auto', max_categories: int=256, min_category_count: int=2, rare_category_fraction: float=0.005, smoothing: float | str='auto', cv: int=5, optimization: str='auto', tuning_sample_size: int=50000, categorical_features: list[str | int] | None=None, numerical_features: list[str | int] | None=None, integer_as_categorical: bool | str='auto', add_missing_indicators: bool | str='auto', positive_label: Any | None=None, woe_clip: float=8.0, n_jobs: int | None=None, random_state: int | None=42, output_dtype: str | np.dtype='float32') -> None:
         self.encoding = encoding
         self.max_bins = max_bins
         self.max_categories = max_categories
@@ -59,7 +59,14 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
             blocks.append(block)
         if not blocks:
             return np.empty((len(frame), 0), dtype=self.output_dtype_)
-        return np.column_stack(blocks).astype(self.output_dtype_, copy=False)
+        width = sum(block.shape[1] for block in blocks)
+        output = np.empty((len(frame), width), dtype=self.output_dtype_)
+        offset = 0
+        for block in blocks:
+            block_width = block.shape[1]
+            output[:, offset : offset + block_width] = block
+            offset += block_width
+        return output
 
     def get_feature_names_out(self, input_features: Any | None=None) -> np.ndarray:
         del input_features

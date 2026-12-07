@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.4.0-alpha.3 — 2026-12-07
+
+- Reworked automatic defaults for interactive experimentation: 100k-row and multi-million row-feature workloads now resolve to the single-candidate fast preprocessing path.
+- Made `n_jobs=None` adaptive: large fits use all available CPU workers while small fits remain single-threaded.
+- Reduced the selector's default numerical tuning sample from 250k to 50k rows and removed repeated full-column unique sorts from numerical bin planning.
+- Replaced Python-generator categorical lookup with vectorized pandas mapping for fit and transform.
+- Replaced temporary float64 column-stack materialization with direct allocation into the requested output dtype.
+- Added deterministic correlation subsampling for large fits; the default planner bounds correlation pair-products while retaining at least 5,000 rows.
+- Changed automatic clustering quality to `fast` for >=25k rows or >128 active variables.
+- Vectorized cluster reassignment into two BLAS matrix-vector products and capped fast/balanced refinement iterations.
+- Removed move-by-move exact eigenobjective verification from `balanced`; `exact` retains it explicitly.
+- Replaced multiclass group SVD on n×q matrices with eigendecomposition of the small q×q covariance matrix.
+- Avoided full float64 copies during representative-matrix screening and replaced sorted numerical uniqueness scans with hash-based uniqueness in input profiling.
+- Added experiment-path telemetry and a 100k×150 default benchmark configuration.
+- Added regression tests for auto fast-path selection, correlation sampling, parallelism, and vectorized block recovery.
+
+
 ## 0.4.0-alpha.2 — 2026-12-07
 
 - Changed GPU execution from strict to resilient semantics: `backend="gpu"` now prefers GPU and automatically falls back to CPU instead of raising when acceleration is unavailable or fails.
