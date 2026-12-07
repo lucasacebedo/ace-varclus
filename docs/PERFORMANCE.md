@@ -22,9 +22,9 @@ Let:
 
 DataFrame inspection and simple profiling are approximately
 
-$$
+```math
 O(np)
-$$
+```
 
 for value scans, with pandas allocation overhead depending on input dtypes.
 
@@ -32,9 +32,9 @@ for value scans, with pandas allocation overhead depending on input dtypes.
 
 Quantile estimation for a feature uses at most `tuning_sample_size` finite values. Exact NumPy quantiles are generally sorting/selection dominated. Across candidates, bin assignment is approximately
 
-$$
+```math
 O(n a_B)
-$$
+```
 
 per numerical feature, because each candidate performs a `searchsorted` pass after edge construction.
 
@@ -44,9 +44,9 @@ Current optimization opportunity: reuse nested quantile partitions and avoid rep
 
 Current pandas string conversion, `value_counts`, mapping construction, and Python-level `fromiter` lookup are approximately
 
-$$
+```math
 O(n)
-$$
+```
 
 per categorical variable, but constant factors can dominate for high-cardinality strings.
 
@@ -66,15 +66,15 @@ Cross-fitting does not refit a model $K$ times. Training statistics are obtained
 
 The row-scan component is approximately
 
-$$
+```math
 O\left(np\,a_B\right)
-$$
+```
 
 for numerical variables because fold/bin counts are built once per binning candidate, not once per smoothing value. The smoothing search then performs small fold/bin/class matrix operations of approximately
 
-$$
+```math
 O\left(p\,a_Ba_\alpha KBC\right).
-$$
+```
 
 For categorical variables, factorization and sufficient-statistics aggregation are approximately $O(np)$, followed by roughly $O(p\,a_\alpha KBC)$ matrix work.
 
@@ -90,15 +90,15 @@ Joblib threads parallelize original variables. Speedup is limited by:
 
 Materializing the output costs
 
-$$
+```math
 O(nq)
-$$
+```
 
 time and memory. With default `float32`, raw payload is approximately
 
-$$
+```math
 4nq\text{ bytes},
-$$
+```
 
 excluding temporary arrays and object/string input storage.
 
@@ -108,9 +108,9 @@ For multiclass targets, $q$ can approach $pC$. Dense materialization can become 
 
 Single-column groups are copied. A block with $q_j>1$ is standardized and decomposed by SVD. Since $q_j$ is usually the class count or two columns, cost is approximately
 
-$$
+```math
 O(nq_j^2)
-$$
+```
 
 per multi-output feature, normally small relative to full correlation construction.
 
@@ -122,15 +122,15 @@ Input profiling and variance checks are approximately $O(np)$. Their main perfor
 
 The dense correlation matrix costs
 
-$$
+```math
 O(np_a^2)
-$$
+```
 
 time and
 
-$$
+```math
 O(p_a^2)
-$$
+```
 
 memory.
 
@@ -140,9 +140,9 @@ This becomes dominant for wide datasets. Screening 20% of features reduces corre
 
 A dense symmetric eigendecomposition of an $m\times m$ cluster matrix is nominally
 
-$$
+```math
 O(m^3).
-$$
+```
 
 The current algorithm repeatedly decomposes cluster submatrices to:
 

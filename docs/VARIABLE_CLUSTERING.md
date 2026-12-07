@@ -15,9 +15,9 @@ The clustering core never receives raw categorical values. It receives exactly o
 
 Columns are centered and divided by population standard deviation. The matrix is
 
-$$
+```math
 R=\frac1nZ^\top Z.
-$$
+```
 
 The implementation symmetrizes $R$, clips numerical drift to $[-1,1]$, and forces the diagonal to one.
 
@@ -27,9 +27,9 @@ Because constant variables are screened by default, this forced diagonal normall
 
 For each cluster $C$, compute the first two eigenvalues of its correlation submatrix:
 
-$$
+```math
 \lambda_1(C)\ge\lambda_2(C).
-$$
+```
 
 The cluster with the greatest $\lambda_2$ is the next split candidate. A cluster with $\lambda_2>1$ has more than one standardized-variable equivalent of residual dimension beyond its first component. The default threshold is one.
 
@@ -55,9 +55,9 @@ This step repeats until assignments stabilize or 30 outer iterations are reached
 
 The split objective is
 
-$$
+```math
 J(L,R)=\lambda_1(R_L)+\lambda_1(R_R).
-$$
+```
 
 A larger value means that the two resulting clusters are jointly better summarized by their first components.
 
@@ -104,9 +104,9 @@ At cluster level:
 
 The selector converts RS ratio to a bounded score:
 
-$$
+```math
 S_j=\frac{1}{1+RSRatio_j}.
-$$
+```
 
 This preserves ordering while mapping the score to $(0,1]$.
 

@@ -45,9 +45,9 @@ Let the raw data contain `p` original features and `n` observations.
 
 This is the user schema:
 
-\[
+```math
 X \in \mathcal{X}^{n \times p}.
-\]
+```
 
 Columns may be numeric, categorical, boolean, datetime, or mixed with missing values. Screening, clusters, `get_support()`, and `selected_features_` are defined here.
 
@@ -55,9 +55,9 @@ Columns may be numeric, categorical, boolean, datetime, or mixed with missing va
 
 The preprocessor produces a dense numerical matrix:
 
-\[
+```math
 Z \in \mathbb{R}^{n \times q}.
-\]
+```
 
 Usually `q=p` for binary classification, regression, and target-free categorical encoding. In multiclass classification with `C` classes, an original feature can produce `C` encoded columns, so `q` can approach `pC`. Target-free numerical features can produce an additional missing-indicator column.
 
@@ -67,9 +67,9 @@ Usually `q=p` for binary classification, regression, and target-free categorical
 
 Variable clustering requires exactly one vector per original feature:
 
-\[
+```math
 H \in \mathbb{R}^{n \times p}.
-\]
+```
 
 A one-column encoded block is copied directly. A multi-column block is centered, standardized, and collapsed to the first right-singular direction. This keeps multiclass encodings grouped as one logical variable.
 

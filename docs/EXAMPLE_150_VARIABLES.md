@@ -64,9 +64,9 @@ Illustrative selection:
 
 The arithmetic is:
 
-$$
+```math
 14\times1+14\times2=42.
-$$
+```
 
 ## Hypothetical `diagnostics_`
 
@@ -144,15 +144,15 @@ Cluster 0 keeps two because $\lambda_2\ge0.75$. Cluster 3 keeps two because its 
 
 With illustrative weight $w=0.58$:
 
-$$
+```math
 F_j=0.42S_j+0.58P_j.
-$$
+```
 
 For `revolving_utilization_3m`:
 
-$$
+```math
 F\approx0.42(0.907)+0.58(0.770)=0.828.
-$$
+```
 
 ## Screened-feature extract
 

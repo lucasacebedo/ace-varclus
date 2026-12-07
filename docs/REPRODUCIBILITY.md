@@ -55,9 +55,9 @@ A single fitted subset is not evidence of stability. Recommended evaluation:
 
 For fold subsets $A_r$ and $A_s$, Jaccard similarity is
 
-$$
+```math
 J(A_r,A_s)=\frac{|A_r\cap A_s|}{|A_r\cup A_s|}.
-$$
+```
 
 A low feature-level Jaccard can still be acceptable when folds choose interchangeable members of the same stable cluster.
 
