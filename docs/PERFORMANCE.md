@@ -188,14 +188,26 @@ Date:     2026-12-06
 | 100,000 | 0.244 s | 0.259 s | 8.19 million row-features/s | 285.8 MB |
 | 500,000 | 1.081 s | 1.194 s | 9.25 million row-features/s | 811.9 MB |
 
-These measurements are useful only as historical regression baselines for that synthetic shape and machine. They do not establish:
+These measurements are useful only as historical regression baselines for that synthetic shape and machine. The historical 500,000 by 20 JSON does not show a factor of about 100×. They do not establish:
 
 - performance on 150 or 10,000 variables;
 - categorical-string worst cases;
 - multiclass expansion cost;
 - Rust/GPU acceleration;
 - downstream training speedup;
-- a universal 10× or 1,000× claim.
+- a universal 10×, 100×, or 1,000× claim.
+
+## 100× publication gate
+
+No measured workload supports a factor of about 100×. A factor near 100× is published only for one named workload, with a phase breakdown, partition and R² parity, and machine metadata.
+
+Eigenpair reuse, measured on [pull request 12](https://github.com/lucasacebedo/ace-varclus/pull/12), is about 1× and sometimes slightly slower. The 500,000 by 20 selector moved from 1.431 s to 1.533 s.
+
+The rank-one bound, measured on [pull request 13](https://github.com/lucasacebedo/ace-varclus/pull/13), has a best median of about 2.7× on exact, for 400 rows by 200 columns, from 2.554 s to 0.940 s. The partition was unchanged.
+
+Native kernels, measured on [pull request 14](https://github.com/lucasacebedo/ace-varclus/pull/14), reach about 3.4× on categorical codes and about 3.5× on numeric binning. The Gram product stays with NumPy BLAS except on tiny matrices. At 500,000 by 20, NumPy takes 0.091 s and Rust takes 0.139 s.
+
+The historical 500,000 by 20 JSON in the table above does not show 100×.
 
 ## Benchmark command
 
@@ -341,4 +353,4 @@ bounded by the available rows. WOE/target statistics and final transforms still 
 
 Cluster reassignment now scores every variable with two matrix-vector products. Fast mode is capped at four rounds, balanced at ten, and only explicit exact mode performs move-by-move objective verification. Multiclass group collapse diagonalizes q×q covariance instead of SVD on n×q data.
 
-These changes target interactive end-to-end latency. They are not a universal 100× claim; quote speedups only from the benchmark on the target hardware.
+These changes target interactive end-to-end latency. A factor near 100× is published only under the 100× publication gate: one named workload, with a phase breakdown, partition and R² parity, and machine metadata.
