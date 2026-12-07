@@ -43,7 +43,7 @@ pub fn correlation(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
     out.par_chunks_mut(cols)
         .enumerate()
         .for_each(|(left, row_out)| {
-            for right in 0..cols {
+            for right in left..cols {
                 if left == right {
                     row_out[right] = 1.0;
                     continue;
@@ -65,12 +65,10 @@ pub fn correlation(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
             }
         });
 
-    // Remove tiny asymmetry caused by independent floating-point reductions.
+    // Mirror the independently computed upper triangle.
     for left in 0..cols {
         for right in (left + 1)..cols {
-            let value = 0.5 * (out[left * cols + right] + out[right * cols + left]);
-            out[left * cols + right] = value;
-            out[right * cols + left] = value;
+            out[right * cols + left] = out[left * cols + right];
         }
         out[left * cols + left] = 1.0;
     }
