@@ -209,6 +209,8 @@ python benchmarks/benchmark_mixed.py \
   --output benchmarks/results/my_run.json
 ```
 
+`benchmarks/benchmark_mixed.py --phases` writes absolute wall time for preprocessing, `_eigendecomposition` and `_refine_split` at `fast`, `balanced` and `exact`, for original widths 80, 240 and 500, with `backend=python`. Correlation time is recorded for `clustering._safe_correlation` and for `_backend._python_correlation`, which is the function `cluster_variables` calls. The JSON next to the historical results records those times and the call counts. It does not compute a speedup factor.
+
 ## Recommended benchmark matrix
 
 A serious release benchmark should vary:
