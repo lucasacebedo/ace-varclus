@@ -1,0 +1,19 @@
+name: validate math branch
+
+on:
+  push:
+    branches: [docs/fix-math-rendering]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -U pip
+      - run: python -m pip install -e ".[docs]"
+      - run: python scripts/normalize_math.py --check
+      - run: mkdocs build --strict
+      - run: python scripts/check_rendered_math.py site
