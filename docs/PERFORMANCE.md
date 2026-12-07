@@ -2,7 +2,7 @@
 
 ## Scope
 
-Version 0.4.0a1 adds a compiled Rust correlation engine and a real wgpu compute kernel while retaining the Python/NumPy engine as the reference. Preprocessing, eigensolvers, and local-search control flow remain Python/NumPy in this alpha. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
+Version 0.4.0a2 adds a compiled Rust correlation engine, a real wgpu compute kernel, resilient GPU-to-CPU fallback, and a partial symmetric eigensolver for the clustering hierarchy. Preprocessing and local-search control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
 
 ## Performance model by stage
 
@@ -144,7 +144,7 @@ A dense symmetric eigendecomposition of an $m\times m$ cluster matrix is nominal
 O(m^3).
 ```
 
-The current algorithm repeatedly decomposes cluster submatrices to:
+The hierarchy still solves many changing cluster submatrices, but 0.4.0a2 now caches repeated leading/top-two eigenpairs and avoids full-spectrum work. Eigenpairs are used to:
 
 - find the largest second eigenvalue;
 - generate splits;
@@ -266,9 +266,11 @@ Highest-priority kernels:
 
 Expected benefits come from lower Python overhead, predictable memory layout, SIMD, thread control, and fewer temporary allocations.
 
-### Phase 3: algorithmic eigensolver improvements
+### Phase 3: algorithmic eigensolver improvements — started in 0.4.0a2
 
-- compute only the first two eigenpairs;
+- compute only the first two eigenpairs — **implemented with LAPACK EVR subset solves**;
+- cache repeated leading/top-two eigenpairs during hierarchy and local search — **implemented with a bounded spectral workspace**;
+- avoid repeated submatrix/variance construction in per-variable scoring — **implemented**;
 - warm-start child clusters from parent eigenvectors;
 - use block power, Lanczos, or LOBPCG methods;
 - update leading eigenpairs after single-variable moves using bordered/rank-one methods;
@@ -287,7 +289,7 @@ Potential accelerator kernels:
 - batched small/medium eigenproblems;
 - speculative move scoring.
 
-A device planner should keep small problems on CPU and use GPU only beyond measured break-even points. A strict GPU mode must fail rather than silently claim acceleration while falling back.
+A device planner keeps small problems on CPU and uses GPU only beyond measured break-even points. Explicit `backend="gpu"` is a preference, not a failure mode: if the GPU is unavailable or execution fails, the library records the reason and falls back to Rust CPU, then NumPy CPU if needed.
 
 ### Phase 5: memory and streaming
 

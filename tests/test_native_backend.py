@@ -15,7 +15,7 @@ def _matrix(rows: int = 500, cols: int = 12, seed: int = 91) -> np.ndarray:
 
 def test_native_extension_is_built_in_package_ci():
     assert native_available()
-    assert native_version() == "0.4.0-alpha.1"
+    assert native_version() == "0.4.0-alpha.2"
 
 
 def test_rust_correlation_matches_python_reference():
@@ -70,13 +70,16 @@ def test_gpu_info_has_stable_schema():
     assert isinstance(info["available"], bool)
 
 
-def test_strict_gpu_mode_fails_when_no_hardware_adapter():
+def test_explicit_gpu_mode_falls_back_to_cpu_when_no_hardware_adapter():
     info = gpu_info()
     if info["available"]:
         pytest.skip("CI/runtime exposes a real GPU adapter.")
     X = _matrix(rows=100, cols=6)
-    with pytest.raises(RuntimeError, match="No usable GPU"):
-        cluster_variables(X, quality="fast", backend="gpu")
+    model = cluster_variables(X, quality="fast", backend="gpu")
+
+    assert model.backend in {"rust", "python"}
+    assert model.backend_reason is not None
+    assert "GPU unavailable" in model.backend_reason
 
 
 def test_gpu_correlation_matches_reference_when_hardware_available():

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.4.0-alpha.2 — 2026-12-07
+
+- Changed GPU execution from strict to resilient semantics: `backend="gpu"` now prefers GPU and automatically falls back to CPU instead of raising when acceleration is unavailable or fails.
+- Added a Rust CPU fallback after GPU discovery, device, shader, transfer, storage-limit, or readback failures; NumPy remains the final CPU fallback if the native extension is unavailable or its CPU kernel fails.
+- Hardened `gpu_info()` so adapter-discovery failures are reported as telemetry rather than estimator failures.
+- Removed the next clustering bottleneck by computing only the largest one or two eigenpairs with LAPACK/EVR instead of a full dense eigendecomposition.
+- Added a bounded spectral workspace that reuses leading eigenpairs across hierarchy scans and local-search proposals.
+- Removed repeated submatrix and variance reconstruction from the per-variable refinement loop.
+- Reused cluster eigenvalues directly for component variances and precomputed cluster sigmas for diagnostics.
+- Added spectral parity and GPU-fallback regression tests.
+- Added SciPy as an explicit runtime dependency because the clustering core now uses its partial symmetric eigensolver.
+
+
 ## 0.4.0-alpha.1 — 2026-12-07
 
 - Added a PyO3/maturin native extension using Rust 2024.

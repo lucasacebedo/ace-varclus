@@ -41,7 +41,16 @@ def gpu_info() -> dict[str, Any]:
             "device_type": None,
             "reason": str(_NATIVE_IMPORT_ERROR) if _NATIVE_IMPORT_ERROR else "native extension unavailable",
         }
-    available, name, backend, device_type = _native.gpu_info()
+    try:
+        available, name, backend, device_type = _native.gpu_info()
+    except Exception as error:  # device discovery must never make the estimator unusable
+        return {
+            "available": False,
+            "name": None,
+            "backend": None,
+            "device_type": None,
+            "reason": f"GPU discovery failed: {error}",
+        }
     return {
         "available": bool(available),
         "name": name or None,
@@ -73,6 +82,32 @@ def _gpu_worthwhile(rows: int, cols: int) -> bool:
     return cols >= 48 and rows * cols * cols >= 50_000_000
 
 
+def _cpu_fallback(
+    values: np.ndarray,
+    *,
+    requested: str,
+    reason: str,
+) -> tuple[np.ndarray, BackendDecision]:
+    """Use the fastest available CPU path and never fail because acceleration is absent."""
+    if _native is not None:
+        try:
+            corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+            return corr, BackendDecision(requested, "rust", reason=f"{reason}; Rust CPU fallback")
+        except Exception as error:
+            reason = f"{reason}; Rust CPU fallback failed: {error}"
+
+    corr = _python_correlation(values)
+    return corr, BackendDecision(requested, "python", reason=f"{reason}; NumPy CPU fallback")
+
+
+def _gpu_correlation(values: np.ndarray) -> np.ndarray:
+    gpu_values = np.asarray(values, dtype=np.float32, order="C")
+    corr = np.asarray(_native.correlation_gpu(gpu_values), dtype=np.float64)
+    corr = np.clip((corr + corr.T) * 0.5, -1.0, 1.0)
+    np.fill_diagonal(corr, 1.0)
+    return corr
+
+
 def correlation_matrix(
     X: np.ndarray,
     *,
@@ -93,66 +128,71 @@ def correlation_matrix(
         return _python_correlation(values), BackendDecision("python", "python")
 
     if _native is None:
-        if backend in {"rust", "gpu"}:
-            raise RuntimeError(
-                f"backend={backend!r} requires the native extension; "
-                f"import failed with: {_NATIVE_IMPORT_ERROR}"
-            )
-        return (
-            _python_correlation(values),
-            BackendDecision("auto", "python", reason="native extension unavailable"),
+        return _cpu_fallback(
+            values,
+            requested=backend,
+            reason="native extension unavailable",
         )
 
     if backend == "rust":
-        corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
-        return corr, BackendDecision("rust", "rust")
+        try:
+            corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+            return corr, BackendDecision("rust", "rust")
+        except Exception as error:
+            return _cpu_fallback(
+                values,
+                requested="rust",
+                reason=f"Rust backend failed: {error}",
+            )
 
     if backend == "gpu":
         info = gpu_info()
         if not info["available"]:
-            raise RuntimeError(f"No usable GPU backend: {info['reason']}")
-        gpu_values = np.asarray(values, dtype=np.float32, order="C")
-        corr = np.asarray(_native.correlation_gpu(gpu_values), dtype=np.float64)
-        corr = np.clip((corr + corr.T) * 0.5, -1.0, 1.0)
-        np.fill_diagonal(corr, 1.0)
-        return corr, BackendDecision(
-            "gpu",
-            "gpu",
-            device=f"{info['name']} [{info['backend']}]",
-        )
+            return _cpu_fallback(
+                values,
+                requested="gpu",
+                reason=f"GPU unavailable: {info['reason']}",
+            )
+        try:
+            corr = _gpu_correlation(values)
+            return corr, BackendDecision(
+                "gpu",
+                "gpu",
+                device=f"{info['name']} [{info['backend']}]",
+            )
+        except Exception as error:
+            return _cpu_fallback(
+                values,
+                requested="gpu",
+                reason=f"GPU attempt failed: {error}",
+            )
 
     if not _gpu_worthwhile(rows, cols):
-        corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
-        return corr, BackendDecision(
-            "auto",
-            "rust",
+        return _cpu_fallback(
+            values,
+            requested="auto",
             reason="GPU workload below break-even heuristic",
         )
 
     info = gpu_info()
     if info["available"]:
         try:
-            gpu_values = np.asarray(values, dtype=np.float32, order="C")
-            corr = np.asarray(_native.correlation_gpu(gpu_values), dtype=np.float64)
-            corr = np.clip((corr + corr.T) * 0.5, -1.0, 1.0)
-            np.fill_diagonal(corr, 1.0)
+            corr = _gpu_correlation(values)
             return corr, BackendDecision(
                 "auto",
                 "gpu",
                 device=f"{info['name']} [{info['backend']}]",
                 reason="GPU workload threshold reached",
             )
-        except RuntimeError as error:
-            corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
-            return corr, BackendDecision(
-                "auto",
-                "rust",
-                reason=f"GPU attempt failed; Rust CPU fallback: {error}",
+        except Exception as error:
+            return _cpu_fallback(
+                values,
+                requested="auto",
+                reason=f"GPU attempt failed: {error}",
             )
 
-    corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
-    return corr, BackendDecision(
-        "auto",
-        "rust",
+    return _cpu_fallback(
+        values,
+        requested="auto",
         reason=f"GPU unavailable: {info['reason']}",
     )
