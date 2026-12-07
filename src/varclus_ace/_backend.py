@@ -107,8 +107,8 @@ def correlation_matrix(
         corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
         return corr, BackendDecision("rust", "rust")
 
-    info = gpu_info()
     if backend == "gpu":
+        info = gpu_info()
         if not info["available"]:
             raise RuntimeError(f"No usable GPU backend: {info['reason']}")
         gpu_values = np.asarray(values, dtype=np.float32, order="C")
@@ -121,7 +121,16 @@ def correlation_matrix(
             device=f"{info['name']} [{info['backend']}]",
         )
 
-    if info["available"] and _gpu_worthwhile(rows, cols):
+    if not _gpu_worthwhile(rows, cols):
+        corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+        return corr, BackendDecision(
+            "auto",
+            "rust",
+            reason="GPU workload below break-even heuristic",
+        )
+
+    info = gpu_info()
+    if info["available"]:
         try:
             gpu_values = np.asarray(values, dtype=np.float32, order="C")
             corr = np.asarray(_native.correlation_gpu(gpu_values), dtype=np.float64)
@@ -142,9 +151,8 @@ def correlation_matrix(
             )
 
     corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
-    reason = (
-        "GPU workload below break-even heuristic"
-        if info["available"]
-        else f"GPU unavailable: {info['reason']}"
+    return corr, BackendDecision(
+        "auto",
+        "rust",
+        reason=f"GPU unavailable: {info['reason']}",
     )
-    return corr, BackendDecision("auto", "rust", reason=reason)

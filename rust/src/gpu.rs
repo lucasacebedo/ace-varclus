@@ -21,7 +21,7 @@ struct Params {
 }
 
 fn instance() -> wgpu::Instance {
-    wgpu::Instance::new(&wgpu::InstanceDescriptor::default())
+    wgpu::Instance::new(&wgpu::InstanceDescriptor::new_without_display_handle())
 }
 
 async fn adapter() -> Result<wgpu::Adapter, String> {
@@ -30,6 +30,7 @@ async fn adapter() -> Result<wgpu::Adapter, String> {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         })
         .await
         .map_err(|error| format!("No usable GPU adapter: {error}"))
@@ -75,6 +76,7 @@ async fn correlation_async(data: &[f32], rows: usize, cols: usize) -> Result<Vec
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         })
         .await
         .map_err(|error| format!("No usable GPU adapter: {error}"))?;

@@ -9,7 +9,7 @@ import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from ._backend import gpu_info, native_available
+from ._backend import native_available
 from .clustering import ClusterModel, cluster_variables
 from .preprocessing import MixedDataEncoder
 
@@ -181,7 +181,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.device_ = self.cluster_model_.device
         self.backend_reason_ = self.cluster_model_.backend_reason
         self.native_available_ = native_available()
-        self.gpu_available_ = bool(gpu_info()["available"])
+        self.gpu_available_ = self.backend_ == "gpu"
         self._select_representatives(y)
 
         if self.output == "original":
