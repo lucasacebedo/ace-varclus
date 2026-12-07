@@ -60,6 +60,10 @@ No. It always refers to original input variables.
 
 Multiclass features create one WOE column per class. Target-free numeric features can also add a missing-indicator column.
 
+## Is this SAS PROC VARCLUS?
+
+No. The current engine clusters by the leading eigenvector of a correlation matrix and divides that correlation by $n$. It has no centroid component, no covariance path, no `PROPORTION` stopping rule, and no observation scoring. The frozen Python output and the SAS comparison are in [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+
 ## Is there a GPU backend?
 
 No. GPU, Metal, CUDA, and portable accelerator support are roadmap items.

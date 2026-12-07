@@ -75,6 +75,18 @@ Project relevance:
 
 The current `varclus-ace` hierarchy is divisive and uses a second-eigenvalue split rule, quartimax-style two-axis initialization, reassignment, and a sum-of-leading-eigenvalues local objective. It is not the same algorithm as ClustOfVar.
 
+### SAS PROC VARCLUS
+
+SAS/STAT 15.1, The VARCLUS Procedure, is the external reference for disjoint variable clusters, centroid or principal components, correlation or covariance, `MAXEIGEN`, `PROPORTION`, and observation scoring.
+
+Project relevance:
+
+- names the options the current engine does not implement;
+- supplies the stopping combination that must not be invented inside the core;
+- does not, by itself, establish numerical agreement.
+
+The current engine has no centroid, no covariance path, no `PROPORTION` stop, and no observation scoring. Its correlation divides by $n$. The written comparison is [PROC VARCLUS gap](../PROC_VARCLUS_GAP.md).
+
 ## Rotation and component interpretation
 
 ### Neuhaus and Wrigley (1954)

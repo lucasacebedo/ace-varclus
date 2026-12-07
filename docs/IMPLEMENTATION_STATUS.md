@@ -66,6 +66,17 @@ The following expensive stages have not yet moved to Rust:
 
 Consequently, 0.4 accelerates the dense correlation stage, not the entire pipeline.
 
+## Not the same as PROC VARCLUS
+
+The clustering engine is principal-component correlation clustering. It does not implement SAS PROC VARCLUS. In particular, `main` has:
+
+- no centroid component;
+- no covariance matrix path;
+- no `PROPORTION` stopping rule (`variance_proportion` is reported, and the selector may read it when choosing a second representative);
+- no observation scoring of cluster components.
+
+`_safe_correlation`, and the Python reference `_python_correlation` used by `cluster_variables(..., backend="python")`, divide the standardized Gram matrix by $n$. The SAS default divisor is `VARDEF=DF` ($n-1$). Those divisors are not asserted to be interchangeable. The frozen comparison is [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+
 ## Important boundaries
 
 - `y` is one-dimensional;

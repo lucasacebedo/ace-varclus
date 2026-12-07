@@ -92,6 +92,8 @@ The correlation-like matrix is
 R=\frac1n Z^\top Z.
 ```
 
+The divisor is the number of rows, $n$, not $n-1$. `_safe_correlation` and the Python reference path used by `cluster_variables` both use this formula. It is not claimed to match the SAS `VARDEF=DF` default. See [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+
 The implementation then symmetrizes, clips entries to $[-1,1]$, and sets the diagonal exactly to one:
 
 ```math
@@ -112,7 +114,7 @@ At each hierarchy step, the candidate cluster with the largest $\lambda_2(C)$ is
 \max_C\lambda_2(C)\le\tau,
 ```
 
-where $\tau=1$ by default, or when `max_clusters` is reached.
+where $\tau=1$ by default, or when `max_clusters` is reached. $\lambda_1/|C|$ is stored as `variance_proportion` and is not part of the stop. Centroid components, covariance input, a `PROPORTION` threshold, and observation scores are not part of this specification.
 
 ## 16. Two-axis rotation and initial split
 

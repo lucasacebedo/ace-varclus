@@ -133,6 +133,7 @@ selector.feature_diagnostics()
 - [Mathematical specification](docs/MATHEMATICAL_SPECIFICATION.md)
 - [Mixed-data preprocessing](docs/PREPROCESSING.md)
 - [Variable clustering](docs/VARIABLE_CLUSTERING.md)
+- [PROC VARCLUS gap](docs/PROC_VARCLUS_GAP.md)
 - [Automatic defaults](docs/AUTO_DEFAULTS.md)
 - [API reference](docs/API_REFERENCE.md)
 - [Diagnostics](docs/DIAGNOSTICS.md)
@@ -147,6 +148,7 @@ selector.feature_diagnostics()
 
 ## Important boundaries
 
+- the clustering engine is not SAS PROC VARCLUS: no centroid, no covariance, no PROPORTION stop, and no observation scoring; `_safe_correlation` divides by n;
 - targets must currently be one-dimensional;
 - internal target-encoding folds are not group-aware or time-aware;
 - output is dense;

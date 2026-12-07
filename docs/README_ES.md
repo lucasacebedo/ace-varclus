@@ -34,6 +34,7 @@ X_test_sel = selector.transform(X_test)
 - [Especificación matemática](MATHEMATICAL_SPECIFICATION.md): todas las fórmulas exactas.
 - [Preprocesamiento](PREPROCESSING.md): WOE, target encoding, missing y categóricas.
 - [Variable clustering](VARIABLE_CLUSTERING.md): matriz de correlación, autovalores, rotación y reasignación.
+- [Diferencia con PROC VARCLUS](PROC_VARCLUS_GAP.md): no hay centroide, ni covarianza, ni parada PROPORTION, ni scoring de observaciones; la correlación divide por $n$.
 - [Configuración automática](AUTO_DEFAULTS.md): umbrales concretos utilizados por default.
 - [Referencia de API](API_REFERENCE.md): parámetros, métodos y atributos.
 - [Diagnósticos](DIAGNOSTICS.md): interpretación de los outputs.

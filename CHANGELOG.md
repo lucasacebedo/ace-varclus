@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Tests
+
+- Froze the current `cluster_variables` Python-reference output (partition, $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion`) in `tests/fixtures/cluster_variables_parity.json`.
+- Recorded that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles.
+
+### Documentation
+
+- Documented the gap versus SAS PROC VARCLUS: no centroid, no covariance, no PROPORTION stopping rule, and no observation scoring.
+
 ## 0.4.0-alpha.1 — 2026-12-07
 
 - Added a PyO3/maturin native extension using Rust 2024.
