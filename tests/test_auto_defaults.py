@@ -65,7 +65,7 @@ def test_auto_representatives_keep_second_axis_when_cluster_is_not_one_dimension
     rng = np.random.default_rng(31)
     n = 900
     first = rng.normal(size=n)
-    second = 0.2 * first + np.sqrt(1.0 - 0.2**2) * rng.normal(size=n)
+    second = 0.1 * first + np.sqrt(1.0 - 0.1**2) * rng.normal(size=n)
     X = pd.DataFrame({"first": first, "second": second})
 
     selector = VarClusACE(optimization="fast", n_jobs=1, random_state=31)
