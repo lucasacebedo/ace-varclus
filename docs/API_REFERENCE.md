@@ -29,6 +29,9 @@ VarClusACE(
     supervised_weight="auto",
     quality="auto",
     backend="auto",
+    component="principal",
+    matrix="correlation",
+    proportion=None,
     screening="auto",
     output="encoded",
     categorical_features=None,
@@ -57,12 +60,15 @@ VarClusACE(
 | `smoothing` | positive float or `"auto"` | `"auto"` | Regularization strength. Automatic mode selects by out-of-fold loss. |
 | `cv` | integer | `5` | Internal cross-fitting folds before reduction for class/sample constraints. Must be at least two. |
 | `optimization` | string | `"auto"` | Candidate-search budget: `auto`, `fast`, `balanced`, or `thorough`. |
-| `max_second_eigenvalue` | positive float or `"auto"` | `"auto"` | Cluster split stopping threshold. `auto` resolves to 1.0. |
+| `max_second_eigenvalue` | non-negative float or `"auto"` | `"auto"` | Second-eigenvalue split threshold. `auto` resolves to 1.0 for principal correlation. Covariance `auto` uses the average variance. Centroid mode leaves this criterion off. |
 | `max_clusters` | positive integer or `None` | `None` | Optional upper bound on final cluster count. |
 | `representatives_per_cluster` | positive integer or `"auto"` | `"auto"` | Explicit fixed count, or adaptive one/two policy. |
 | `supervised_weight` | float in `[0,1]` or `"auto"` | `"auto"` | Weight on predictive score in final representative ranking. |
 | `quality` | string | `"auto"` | Clustering refinement: `auto`, `fast`, `balanced`, or `exact`. |
-| `backend` | string | `"auto"` | Correlation engine: `auto`, `python`, `rust`, or strict `gpu`. |
+| `backend` | string | `"auto"` | Correlation engine: `auto`, `python`, `rust`, or strict `gpu`. Covariance ignores native kernels and uses Python. |
+| `component` | string | `"principal"` | `principal` uses the leading eigenvector. `centroid` uses the normalized vector of ones and cannot be combined with a numeric `max_second_eigenvalue`. |
+| `matrix` | string | `"correlation"` | `correlation` standardizes. `covariance` centers only and divides the Gram product by $n$. |
+| `proportion` | positive float or `None` | `None` | Explained-variance floor. `None` leaves it off, except the centroid default. A value above 1 is a percentage. |
 | `screening` | string | `"auto"` | `auto` applies conservative prefiltering; `none` keeps all features active. |
 | `output` | string | `"encoded"` | `encoded` returns selected numerical encodings; `original` returns selected raw columns. |
 | `categorical_features` | list of names/indices or `None` | `None` | Explicit categorical overrides. |
@@ -108,6 +114,12 @@ Returns selected encoded names when `output="encoded"`, or selected original nam
 
 Returns a copy of the cluster-level diagnostics DataFrame.
 
+### `score_observations(X)`
+
+Returns one column per cluster for each row. Correlation components are applied to columns standardized with the training mean and population scale. Covariance components are applied to centered columns. Coefficients are the leading eigenvector, or equal centroid weights $1/\sqrt{m}$.
+
+This does not replace `transform`, which still returns the selected columns.
+
 ### `feature_diagnostics()`
 
 Returns a copy of the complete original-feature diagnostic DataFrame, including screened features.
@@ -139,7 +151,7 @@ Returns a copy of the complete original-feature diagnostic DataFrame, including 
 | Attribute | Meaning |
 |---|---|
 | `quality_` | Resolved clustering quality. |
-| `cluster_model_` | `ClusterModel` containing clusters, correlation, feature table, cluster table, and backend telemetry. |
+| `cluster_model_` | `ClusterModel` containing clusters, the correlation or covariance, feature table, cluster table, scoring coefficients, and backend telemetry. |
 | `backend_` | Actual correlation backend used: `python`, `rust`, or `gpu`. |
 | `device_` | GPU device/backend description when GPU execution was used, otherwise `None`. |
 | `backend_reason_` | Planner/fallback explanation when applicable. |

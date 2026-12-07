@@ -24,7 +24,7 @@ The no-argument constructor automatically resolves data types, missing-value tre
 | [Mathematical specification](MATHEMATICAL_SPECIFICATION.md) | Complete notation and formulas implemented by the current reference engine. |
 | [Mixed-data preprocessing](PREPROCESSING.md) | Type inference, binning, WOE, target means, missing values, rare levels, and cross-fitting. |
 | [Variable clustering](VARIABLE_CLUSTERING.md) | Correlation matrix, eigensystems, quartimax split, reassignment, local search, and diagnostics. |
-| [PROC VARCLUS gap](PROC_VARCLUS_GAP.md) | What the current engine freezes, and the centroid, covariance, PROPORTION, and scoring behavior it does not implement. |
+| [PROC VARCLUS gap](PROC_VARCLUS_GAP.md) | Frozen default path, optional centroid, covariance, PROPORTION, and scoring, and what is still not a SAS result. |
 | [Automatic defaults](AUTO_DEFAULTS.md) | Exact thresholds and adaptive policies used by `VarClusACE()`. |
 | [API reference](API_REFERENCE.md) | Constructors, parameters, methods, learned attributes, shapes, and exceptions. |
 | [Diagnostics](DIAGNOSTICS.md) | Interpretation of every public diagnostic table and fitted attribute. |

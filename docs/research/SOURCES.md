@@ -38,7 +38,7 @@ The repository does not redistribute third-party PDFs unless their license expli
 
 9. SAS Institute Inc., **SAS/STAT 15.1 User's Guide: The VARCLUS Procedure**  
    https://support.sas.com/documentation/onlinedoc/stat/151/varclus.pdf  
-   Consulted 2026-12-07. This is the external specification for the centroid, covariance, PROPORTION, and scoring gap. It is not evidence that `varclus-ace` reproduces PROC VARCLUS. See [PROC VARCLUS gap](../PROC_VARCLUS_GAP.md).
+   Consulted 2026-12-07. This is the external specification for the centroid, covariance, PROPORTION, and scoring options. It is not evidence that `varclus-ace` reproduces PROC VARCLUS. See [PROC VARCLUS gap](../PROC_VARCLUS_GAP.md).
 
 ## Rotation
 

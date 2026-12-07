@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -14,6 +15,84 @@ from .clustering import ClusterModel, cluster_variables
 from .preprocessing import MixedDataEncoder
 
 _EPS = np.finfo(np.float64).eps
+
+
+@dataclass
+class _CollapseColumn:
+    indices: np.ndarray
+    mode: str
+    mean: np.ndarray | None = None
+    scale: np.ndarray | None = None
+    direction: np.ndarray | None = None
+
+
+class _CollapseProjector:
+    """Reuse the training collapse that feeds ``cluster_variables``.
+
+    Single-column groups are copied. Wider groups keep the training mean,
+    scale, and first right singular vector so new rows use the same axis.
+    """
+
+    def __init__(self, columns: list[_CollapseColumn]) -> None:
+        self.columns = columns
+
+    @classmethod
+    def fit(
+        cls,
+        encoded: np.ndarray,
+        groups: np.ndarray,
+        n_groups: int,
+    ) -> _CollapseProjector:
+        columns: list[_CollapseColumn] = []
+        values = np.asarray(encoded, dtype=np.float64)
+        for group_id in range(n_groups):
+            indices = np.flatnonzero(groups == group_id)
+            block = np.asarray(values[:, indices], dtype=np.float64)
+            if block.shape[1] == 1:
+                columns.append(_CollapseColumn(indices=indices, mode="single"))
+                continue
+            mean = block.mean(axis=0)
+            scale = block.std(axis=0)
+            scale = np.where(scale > _EPS, scale, 1.0)
+            standardized = (block - mean) / scale
+            try:
+                _, _, vt = np.linalg.svd(standardized, full_matrices=False)
+                columns.append(
+                    _CollapseColumn(
+                        indices=indices.copy(),
+                        mode="svd",
+                        mean=np.asarray(mean, dtype=np.float64).copy(),
+                        scale=np.asarray(scale, dtype=np.float64).copy(),
+                        direction=np.asarray(vt[0], dtype=np.float64).copy(),
+                    )
+                )
+            except np.linalg.LinAlgError:
+                columns.append(
+                    _CollapseColumn(
+                        indices=indices.copy(),
+                        mode="mean",
+                        mean=np.asarray(mean, dtype=np.float64).copy(),
+                        scale=np.asarray(scale, dtype=np.float64).copy(),
+                    )
+                )
+        return cls(columns)
+
+    def transform(self, encoded: np.ndarray) -> np.ndarray:
+        values = np.asarray(encoded, dtype=np.float64)
+        projected: list[np.ndarray] = []
+        for state in self.columns:
+            block = np.asarray(values[:, state.indices], dtype=np.float64)
+            if state.mode == "single":
+                projected.append(block[:, 0])
+                continue
+            standardized = (block - state.mean) / state.scale
+            if state.mode == "svd":
+                projected.append(standardized @ state.direction)
+            else:
+                projected.append(standardized.mean(axis=1))
+        if not projected:
+            return np.empty((values.shape[0], 0), dtype=np.float64)
+        return np.column_stack(projected)
 
 
 class VarClusACE(TransformerMixin, BaseEstimator):
@@ -43,6 +122,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         supervised_weight: float | str = "auto",
         quality: str = "auto",
         backend: str = "auto",
+        component: str = "principal",
+        matrix: str = "correlation",
+        proportion: float | None = None,
         screening: str = "auto",
         output: str = "encoded",
         categorical_features: list[str | int] | None = None,
@@ -69,6 +151,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.supervised_weight = supervised_weight
         self.quality = quality
         self.backend = backend
+        self.component = component
+        self.matrix = matrix
+        self.proportion = proportion
         self.screening = screening
         self.output = output
         self.categorical_features = categorical_features
@@ -113,6 +198,20 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         check_is_fitted(self, "cluster_model_")
         return self.cluster_model_.cluster_table.copy()
 
+    def score_observations(self, X: Any) -> np.ndarray:
+        """Score rows with the fitted cluster components.
+
+        This does not replace :meth:`transform`, which still returns the
+        selected columns. Rows are encoded, collapsed with the training axis,
+        and then standardized for correlation or only centered for covariance.
+        """
+        check_is_fitted(self, ["cluster_model_", "collapse_projector_"])
+        validate_data(self, X, reset=False, skip_check_array=True)
+        encoded = self.preprocessor_.transform(X)
+        collapsed = self.collapse_projector_.transform(encoded)
+        active = collapsed[:, self.active_feature_indices_]
+        return self.cluster_model_.score_observations(active)
+
     def feature_diagnostics(self) -> pd.DataFrame:
         check_is_fitted(self, "feature_diagnostics_")
         return self.feature_diagnostics_.copy()
@@ -140,6 +239,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             random_state=self.random_state,
         )
         encoded = self.preprocessor_.fit_transform(X, y)
+        self.collapse_projector_ = _CollapseProjector.fit(
+            encoded,
+            self.preprocessor_.feature_groups_,
+            self.preprocessor_.n_features_in_,
+        )
         self.n_features_in_ = self.preprocessor_.n_features_in_
         self.feature_names_in_ = self.preprocessor_.feature_names_in_.copy()
         self.input_profile_ = self._profile_input(X)
@@ -160,11 +264,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.dropped_features_ = self.feature_names_in_[self.dropped_feature_indices_]
 
         self.quality_ = self._resolve_quality(len(self.active_feature_indices_))
-        threshold = (
-            1.0
-            if self.max_second_eigenvalue == "auto"
-            else float(self.max_second_eigenvalue)
-        )
+        threshold, proportion = self._clustering_controls()
         local_model = cluster_variables(
             representative_matrix[:, self.active_feature_indices_],
             max_second_eigenvalue=threshold,
@@ -172,6 +272,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             quality=self.quality_,
             feature_names=list(self.active_features_),
             backend=self.backend,
+            component=self.component,
+            matrix=self.matrix,
+            proportion=proportion,
         )
         self.cluster_model_ = self._remap_cluster_model(
             local_model,
@@ -305,6 +408,17 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             backend=model.backend,
             device=model.device,
             backend_reason=model.backend_reason,
+            component=model.component,
+            matrix=model.matrix,
+            means=None if model.means is None else model.means.copy(),
+            scales=None if model.scales is None else model.scales.copy(),
+            score_coefficients=(
+                None
+                if model.score_coefficients is None
+                else model.score_coefficients.copy()
+            ),
+            max_second_eigenvalue=model.max_second_eigenvalue,
+            proportion=model.proportion,
         )
 
     def _select_representatives(self, y: Any | None) -> None:
@@ -443,18 +557,16 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             )
         self.cluster_model_.cluster_table = cluster_summary
 
-        threshold = (
-            1.0
-            if self.max_second_eigenvalue == "auto"
-            else float(self.max_second_eigenvalue)
-        )
         self.best_params_ = {
             "encoding": self.preprocessor_.mode_,
             "optimization": self.preprocessor_.optimization_,
             "quality": self.quality_,
             "backend": self.backend_,
             "screening": self.screening,
-            "max_second_eigenvalue": threshold,
+            "component": self.component,
+            "matrix": self.matrix,
+            "max_second_eigenvalue": self.cluster_model_.max_second_eigenvalue,
+            "proportion": self.cluster_model_.proportion,
             "representatives_per_cluster": representatives,
             "supervised_weight": weight,
             "signal_strength": signal_strength,
@@ -472,6 +584,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "encoding_mode": self.preprocessor_.mode_,
             "quality": self.quality_,
             "backend": self.backend_,
+            "component": self.component,
+            "matrix": self.matrix,
+            "proportion": self.cluster_model_.proportion,
             "device": self.device_,
             "backend_reason": self.backend_reason_,
             "native_available": bool(self.native_available_),
@@ -497,6 +612,16 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         ranks = pd.Series(quality).rank(method="average", pct=True).to_numpy(dtype=float)
         ranks = np.where(quality > 0.0, ranks, 0.0)
         return ranks, ranks * signal_strength, signal_strength
+
+    def _clustering_controls(self) -> tuple[float | None, float | None]:
+        proportion = None if self.proportion is None else float(self.proportion)
+        if self.component == "centroid":
+            return None, proportion
+        if self.max_second_eigenvalue == "auto":
+            if proportion is not None or self.matrix == "covariance":
+                return None, proportion
+            return 1.0, None
+        return float(self.max_second_eigenvalue), proportion
 
     def _resolve_quality(self, n_features: int) -> str:
         if self.quality != "auto":
@@ -599,14 +724,26 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             )
         if self.backend not in {"auto", "python", "rust", "gpu"}:
             raise ValueError("backend must be 'auto', 'python', 'rust', or 'gpu'.")
+        if self.component not in {"principal", "centroid"}:
+            raise ValueError("component must be 'principal' or 'centroid'.")
+        if self.matrix not in {"correlation", "covariance"}:
+            raise ValueError("matrix must be 'correlation' or 'covariance'.")
         if self.screening not in {"auto", "none"}:
             raise ValueError("screening must be 'auto' or 'none'.")
+        if self.component == "centroid" and self.max_second_eigenvalue != "auto":
+            raise ValueError(
+                "component='centroid' cannot be combined with max_second_eigenvalue."
+            )
+        if self.proportion is not None:
+            proportion = float(self.proportion)
+            if not np.isfinite(proportion) or proportion <= 0.0:
+                raise ValueError("proportion must be positive or None.")
         if (
             self.max_second_eigenvalue != "auto"
-            and float(self.max_second_eigenvalue) <= 0
+            and float(self.max_second_eigenvalue) < 0
         ):
             raise ValueError(
-                "max_second_eigenvalue must be positive or 'auto'."
+                "max_second_eigenvalue must be non-negative or 'auto'."
             )
         if self.max_clusters is not None and int(self.max_clusters) < 1:
             raise ValueError("max_clusters must be positive or None.")

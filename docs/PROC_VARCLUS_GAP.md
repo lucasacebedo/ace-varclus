@@ -2,13 +2,13 @@
 
 Version documented: **0.4.0a1**.
 
-`cluster_variables` is a divisive principal-component clustering of a correlation matrix. It is not an implementation of SAS PROC VARCLUS. The numerical fixtures in `tests/fixtures/cluster_variables_parity.json` freeze the current Python reference output. They are not SAS reference results, and they do not change the default algorithm.
+The default `cluster_variables` call is divisive principal-component clustering of a correlation matrix. It is not a SAS PROC VARCLUS run. The numerical fixtures in `tests/fixtures/cluster_variables_parity.json` freeze that default Python reference output. They are not SAS reference results, and the options below do not change that default path.
 
 The procedure described below is SAS/STAT 15.1, The VARCLUS Procedure ([SAS/STAT 15.1 user's guide](https://support.sas.com/documentation/onlinedoc/stat/151/varclus.pdf), consulted 7 December 2026). This page paraphrases that specification so later work does not invent a stopping rule. It does not copy SAS output into the engine.
 
-## What the current engine does
+## What the default call does
 
-`cluster_variables(..., backend="python")` builds the correlation with `_python_correlation`. `_safe_correlation` is the same formula and is still in `clustering.py`. Both of them:
+`cluster_variables(..., backend="python")` with no component, matrix, or proportion override builds the correlation with `_python_correlation`. `_safe_correlation` is the same formula and is still in `clustering.py`. Both of them:
 
 1. center each column;
 2. divide by the population standard deviation, replacing a zero scale with one;
@@ -31,32 +31,43 @@ Reported columns are the partition, $\lambda_1$, $\lambda_2$, `rs_own`, `rs_near
 
 where $m$ is the number of variables in the cluster. `rs_own` and `rs_nearest` are squared correlations with the leading eigenvector of the own cluster and of the nearest other cluster. `component_loading` stores the coordinate $v_j\sqrt{\lambda_1}$. That is a loading, not a score for a row.
 
-`VarClusACE.transform` returns the selected original columns or the selected encoded columns. It does not score observations with cluster-component coefficients.
+`VarClusACE.transform` returns the selected original columns or the selected encoded columns. Cluster-component scores are the separate method `score_observations`.
 
 The selector can keep a second representative when $\lambda_2\ge 0.75$, or when the cluster has at least five variables and `variance_proportion` is below 0.60. That rule chooses representatives after clustering. It does not decide whether a cluster splits.
 
-The default call remains correlation, leading eigenvector, threshold 1, `max_clusters=None`, and `quality="balanced"` on `cluster_variables`. `VarClusACE` still resolves `quality="auto"` and `backend="auto"`. These fixtures pin `backend="python"` so the oracle does not depend on the native extension. The Rust CPU kernel also divides the cross-product by the number of rows. That shared divisor is not a centroid mode, a covariance mode, a PROPORTION stop, or observation scoring.
+The default call remains correlation, leading eigenvector, threshold 1, `max_clusters=None`, and `quality="balanced"` on `cluster_variables`. `VarClusACE()` still resolves `quality="auto"` and `backend="auto"`, with `component="principal"`, `matrix="correlation"`, and `proportion=None`. These fixtures pin `backend="python"` so the oracle does not depend on the native extension. The Rust CPU kernel also divides the cross-product by the number of rows. That kernel is still a correlation kernel.
 
-## What is absent
+## Options copied from the PROC VARCLUS statement
 
-| PROC VARCLUS | Current `main` |
+`component`, `matrix`, and `proportion` are optional. Omitting them leaves the default call above.
+
+| PROC VARCLUS | Python reference |
 |---|---|
-| Centroid component: unweighted average of the standardized variables, or of the raw variables when `COVARIANCE` is set | Absent. The only component is the leading eigenvector. `CENTROID` is not a parameter. |
-| `COVARIANCE` | Absent. Every path standardizes and builds a correlation. |
-| `PROPORTION=` as a splitting rule | Absent. `variance_proportion` is reported and is read by the representative rule above. It never accepts or rejects a split. |
-| Observation scores (`OUTSTAT` `_TYPE_='SCORE'`, then PROC SCORE) | Absent. There are no scoring coefficients and no per-row component score. |
-| Default variance divisor `VARDEF=DF` ($n-1$) | Not used. `_safe_correlation` and `_python_correlation` divide by $n$. |
+| Principal component | `component="principal"`. The component is the leading eigenvector. $R^2$ is the squared correlation with that vector. |
+| `CENTROID` | `component="centroid"`. The component is the normalized vector of ones. Explained variance on a correlation block is $1^\top R 1/m$. $R^2$ and scores use that vector. The initial split still uses the two leading eigenvectors. |
+| `COVARIANCE` | `matrix="covariance"`. The matrix is the centered Gram product divided by $n$, with no scaling and no clip to $[-1,1]$. The default `MAXEIGEN` is the average diagonal of that matrix, not 1. |
+| `MAXEIGEN=` | `max_second_eigenvalue`. The candidate is the cluster with the largest second eigenvalue, and only if that eigenvalue is greater than the threshold. |
+| `PROPORTION=` | `proportion`. The candidate is the cluster with the smallest explained proportion, and only if that proportion is less than the threshold. A value greater than 1 is read as a percentage, so 75 and 0.75 match. |
+| `MAXCLUSTERS=` | `max_clusters`. Splitting stops once that many clusters exist. |
+| Own and nearest $R^2$ | `rs_own` and `rs_nearest`, for the component that was fitted. |
+| `OUTSTAT` `_TYPE_='SCORE'` | `ClusterModel.score_observations` and `VarClusACE.score_observations`. Correlation scores standardize with the training mean and population scale. Covariance scores only center. Coefficients are the eigenvector, or the equal centroid weights. `transform` still returns the selected columns. |
 
-`CENTROID` and `MAXEIGEN=` cannot be combined in PROC VARCLUS. This engine has neither the centroid component nor a switch that would enforce that restriction.
+`component="centroid"` cannot be combined with an explicit `max_second_eigenvalue`, matching the SAS rejection of `CENTROID` with `MAXEIGEN=`.
 
-## SAS splitting rule, not implemented here
+When neither control is passed, the reference follows the SAS default for the component and matrix:
 
-When neither `MAXEIGEN=` nor `PROPORTION=` is set, PROC VARCLUS chooses the default from the component:
+- centroid, and `max_clusters` is unset: `proportion=0.75`, and the second eigenvalue does not decide the split;
+- centroid, and `max_clusters` is set: `proportion=1`;
+- principal correlation: `max_second_eigenvalue=1`;
+- principal covariance: `max_second_eigenvalue` is the average variance.
 
-- with `CENTROID`, the default stop is `PROPORTION=0.75`;
-- without `CENTROID`, the stop is `MAXEIGEN`. The default value is 1 on a correlation matrix. On a covariance matrix it is the average variance of the variables being clustered.
+When both `max_second_eigenvalue` and `proportion` are set, the reference first splits a cluster that fails `MAXEIGEN`. Only if none does, it splits a cluster whose explained proportion is below `PROPORTION`. This is the SAS/STAT 15.1 rule. It is not an extra condition that both must fail on the same cluster.
 
-When both `MAXEIGEN=` and `PROPORTION=` are set, PROC VARCLUS first splits a cluster that fails `MAXEIGEN`. Only if none does, it splits a cluster whose explained proportion is below `PROPORTION`. `MAXCLUSTERS=` caps the number of clusters. Setting `MAXCLUSTERS=` without `MAXEIGEN=` also changes the SAS default for `MAXEIGEN` (it becomes zero, with the centroid exceptions documented by SAS). The combination belongs in a future option set. It must be copied from that specification. It is not inferred inside the current core, and this change does not add it.
+One historical exception is deliberate. `cluster_variables(X, max_clusters=k)` keeps the threshold at 1 on a correlation matrix. PROC VARCLUS would set `MAXEIGEN` to 0 when `MAXCLUSTERS=` is given without `MAXEIGEN=`. Changing that would move the frozen `max_clusters` results.
+
+The proportion that decides a split is the variance explained by the fitted component divided by the trace of the cluster block. For principal correlation that is still $\lambda_1/m$. For centroid and for covariance it uses that component's own explained variance. `eigenvalue_1` and `eigenvalue_2` remain the eigenvalues of the block in every mode. The representative rule in `VarClusACE` still reads the reported `variance_proportion`; it is not a second stopping rule.
+
+Native `backend="rust"` and `backend="gpu"` still build a correlation. Covariance stays on the Python reference and raises if those backends are requested.
 
 ## What the fixtures lock
 
@@ -82,6 +93,8 @@ A correlation that uses $n-1$ in both the scale and the Gram product often match
 
 The 181-angle search is not claimed to match the orthoblique rotation PROC VARCLUS uses to initialize a split.
 
-On `proportion_does_not_split`, default PROC VARCLUS in principal-component correlation mode would also stop, because that default uses `MAXEIGEN=1` rather than `PROPORTION=0.75`. The gap on that matrix is the missing control, not a different default partition. `PROPORTION=0.75` is the SAS default when `CENTROID` is selected and neither `MAXEIGEN=` nor `PROPORTION=` is supplied.
+On `proportion_does_not_split`, the default call still stops, because that path uses `MAXEIGEN=1` rather than `PROPORTION=0.75`. `PROPORTION=0.75` is the SAS default when `CENTROID` is selected and neither `MAXEIGEN=` nor `PROPORTION=` is supplied. Passing `proportion=0.75` here does split. The resulting partition is this reference's output. It has not been checked against a SAS listing.
+
+The frozen fixture records `centroid`, `covariance`, `proportion_stopping_rule`, and `observation_scoring` as false because those flags describe the default path that the JSON locks. The options exist beside that path. Scoring coefficients are not columns of the frozen feature table.
 
 `backend="auto"` may run the Rust CPU kernel when the native extension is installed. These fixtures do not retune that dispatch. They pin the Python reference that the split, the quartimax grid, and the $/n$ formula must keep matching.

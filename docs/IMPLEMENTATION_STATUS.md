@@ -66,16 +66,22 @@ The following expensive stages have not yet moved to Rust:
 
 Consequently, 0.4 accelerates the dense correlation stage, not the entire pipeline.
 
-## Not the same as PROC VARCLUS
+## PROC VARCLUS options in the Python reference
 
-The clustering engine is principal-component correlation clustering. It does not implement SAS PROC VARCLUS. In particular, `main` has:
+The default call is still principal-component correlation clustering with threshold 1. `VarClusACE()` does not change that. Optional arguments on the Python reference add:
 
-- no centroid component;
-- no covariance matrix path;
-- no `PROPORTION` stopping rule (`variance_proportion` is reported, and the selector may read it when choosing a second representative);
-- no observation scoring of cluster components.
+- `component="centroid"` and `component="principal"`;
+- `matrix="correlation"` and `matrix="covariance"`;
+- stopping by `max_second_eigenvalue` and `proportion`, including both together;
+- `max_clusters`;
+- own and nearest $R^2$ for the fitted component;
+- `score_observations`, separate from `transform`.
 
-`_safe_correlation`, and the Python reference `_python_correlation` used by `cluster_variables(..., backend="python")`, divide the standardized Gram matrix by $n$. The SAS default divisor is `VARDEF=DF` ($n-1$). Those divisors are not asserted to be interchangeable. The frozen comparison is [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+`variance_proportion` on the default path is still reported and may be read when the selector keeps a second representative. It does not decide a split unless `proportion` is set, or centroid mode selects its default proportion.
+
+`_safe_correlation`, and the Python reference `_python_correlation` used by `cluster_variables(..., backend="python")`, divide the standardized Gram matrix by $n$. Covariance uses the same divisor without scaling. The SAS default divisor is `VARDEF=DF` ($n-1$). Those divisors are not asserted to be interchangeable. No SAS listing has been reproduced. The frozen default-path comparison is [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+
+The native correlation kernels are unchanged. Covariance is Python-only.
 
 ## Important boundaries
 

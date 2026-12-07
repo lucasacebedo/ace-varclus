@@ -21,7 +21,7 @@ Automatic behavior is conservative. It removes only clearly unusable variables o
 | Rare categories | Absolute/relative pooling with a 256-category default cap. |
 | Screening | All-missing, constant, and categorical identifier-like variables. |
 | Clustering quality | `balanced` through 256 active variables, then `fast`. |
-| Split threshold | Second eigenvalue threshold of 1.0. |
+| Split threshold | Second eigenvalue threshold of 1.0. `component` stays `principal`, `matrix` stays `correlation`, and `proportion` stays unset. |
 | Predictive weight | Zero without safe supervision; otherwise 0.35 to 0.65 from signal strength. |
 | Representatives | One, or two for materially multidimensional clusters. |
 | Output | Selected encoded columns. |

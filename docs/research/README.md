@@ -81,11 +81,11 @@ SAS/STAT 15.1, The VARCLUS Procedure, is the external reference for disjoint var
 
 Project relevance:
 
-- names the options the current engine does not implement;
-- supplies the stopping combination that must not be invented inside the core;
+- names the component, matrix, stopping rule, and scoring options now present on the Python reference;
+- supplies the `MAXEIGEN` / `PROPORTION` combination those options follow;
 - does not, by itself, establish numerical agreement.
 
-The current engine has no centroid, no covariance path, no `PROPORTION` stop, and no observation scoring. Its correlation divides by $n$. The written comparison is [PROC VARCLUS gap](../PROC_VARCLUS_GAP.md).
+The default call is still principal-component correlation and divides by $n$. The written comparison is [PROC VARCLUS gap](../PROC_VARCLUS_GAP.md).
 
 ## Rotation and component interpretation
 

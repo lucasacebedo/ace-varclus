@@ -148,7 +148,7 @@ selector.feature_diagnostics()
 
 ## Important boundaries
 
-- the clustering engine is not SAS PROC VARCLUS: no centroid, no covariance, no PROPORTION stop, and no observation scoring; `_safe_correlation` divides by n;
+- the default clustering call is not a SAS PROC VARCLUS result: `_safe_correlation` divides by n, and centroid, covariance, PROPORTION, and observation scoring are optional;
 - targets must currently be one-dimensional;
 - internal target-encoding folds are not group-aware or time-aware;
 - output is dense;

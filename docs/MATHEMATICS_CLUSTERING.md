@@ -114,7 +114,7 @@ At each hierarchy step, the candidate cluster with the largest $\lambda_2(C)$ is
 \max_C\lambda_2(C)\le\tau,
 ```
 
-where $\tau=1$ by default, or when `max_clusters` is reached. $\lambda_1/|C|$ is stored as `variance_proportion` and is not part of the stop. Centroid components, covariance input, a `PROPORTION` threshold, and observation scores are not part of this specification.
+where $\tau=1$ by default, or when `max_clusters` is reached. On this default path $\lambda_1/|C|$ is stored as `variance_proportion` and is not part of the stop. Centroid components, covariance input, a `PROPORTION` threshold, and observation scores are separate options in section 19. They are not used when those arguments are left at their defaults.
 
 ## 16. Two-axis rotation and initial split
 
@@ -228,8 +228,54 @@ The reported component loading is
 \ell_j=v_{k,j}\sqrt{\lambda_1(C_k)}.
 ```
 
-Cluster variance proportion is
+Cluster variance proportion on the default path is
 
 ```math
 P_k=\frac{\lambda_1(C_k)}{|C_k|}.
 ```
+
+## 19. Optional component, matrix, proportion, and scores
+
+These options do not run unless requested. The default call stays section 15.
+
+The centroid component of cluster $C$ with $m=|C|$ is the normalized vector of ones,
+
+```math
+c=\frac{1}{\sqrt{m}}1.
+```
+
+Its explained variance is $c^\top S_C c=1^\top S_C 1/m$. $S$ is the correlation $R$ or the covariance below. Reassignment and $R^2$ use $c$. The initial bipartition still uses the leading two eigenvectors of section 16. The local objective replaces each $\lambda_1$ with the explained variance of $c$.
+
+The covariance matrix does not scale columns:
+
+```math
+S=\frac1n(X-\bar X)^\top(X-\bar X),
+```
+
+then symmetrized. It is not clipped, and its diagonal is not replaced by one. The divisor is the same $n$ as the correlation, not $n-1$.
+
+Explained proportion for a stopping decision, and for `variance_proportion` outside the default principal-correlation path, is
+
+```math
+P(C)=\frac{v_C^\top S_C v_C}{\mathrm{tr}(S_C)},
+```
+
+where $v_C$ is the leading eigenvector or the centroid vector. For principal correlation this fraction is $\lambda_1/m$.
+
+Let $\tau$ be `max_second_eigenvalue` and $\pi$ be `proportion`. A value $\pi>1$ is divided by 100. While fewer than `max_clusters` clusters exist, the reference splits as follows:
+
+- if $\tau$ is active, split the cluster with the largest $\lambda_2$ among those with $\lambda_2>\tau$;
+- otherwise, if $\pi$ is active, split the cluster with the smallest $P(C)$ among those with $P(C)<\pi$;
+- otherwise stop.
+
+Centroid mode does not take $\tau$. Its default $\pi$ is 0.75, or 1 when `max_clusters` is set. Principal correlation with neither control passed uses $\tau=1$. Principal covariance uses the mean diagonal of $S$ as $\tau$. Passing `max_clusters` without $\tau$ does not change that historical $\tau$; PROC VARCLUS would use 0.
+
+Own and nearest $R^2$ are squared correlations with the fitted component. For a variable with variance $S_{jj}$ and a component vector $v$ supported on member set $M$,
+
+```math
+R^2=\frac{(S_{jM}v)^2}{S_{jj}\,v^\top S_M v}.
+```
+
+On a correlation matrix $S_{jj}=1$, which is the formula in section 18.
+
+Observation scores multiply the centered matrix, after dividing by the training population scales when the matrix is a correlation, by the coefficient matrix. Column $k$ is zero outside cluster $k$. Inside the cluster it holds $v$, the eigenvector or $c$. `transform` is unchanged.

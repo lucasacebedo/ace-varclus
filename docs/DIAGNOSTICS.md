@@ -40,7 +40,10 @@ This dictionary records resolved selector policies, not downstream model hyperpa
 | `optimization` | Resolved preprocessing search budget. |
 | `quality` | Resolved clustering refinement. |
 | `screening` | Requested selector screening policy. |
-| `max_second_eigenvalue` | Numeric split threshold after resolving `auto`. |
+| `max_second_eigenvalue` | Resolved second-eigenvalue threshold, or `None` when that criterion is off. `auto` on the default path is 1.0. |
+| `component` | `principal` or `centroid`. |
+| `matrix` | `correlation` or `covariance`. |
+| `proportion` | Resolved explained-variance floor, or `None` when that criterion is off. |
 | `representatives_per_cluster` | Dictionary of selected count by cluster. |
 | `supervised_weight` | Final structural/predictive blend weight. |
 | `signal_strength` | Normalized OOF signal strength. |

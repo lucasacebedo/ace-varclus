@@ -65,7 +65,7 @@ The suite verifies:
 
 `tests/test_cluster_variables_parity.py` replays `tests/fixtures/cluster_variables_parity.json` against `cluster_variables(..., backend="python")`.
 
-The fixture freezes the partition exactly, and freezes $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion` at relative tolerance $10^{-8}$ and absolute tolerance $10^{-8}$. It also records that `_safe_correlation` divides by $n$, that the quartimax initializer evaluates 181 angles, and that the current engine has no centroid, covariance, `PROPORTION` stop, or observation scoring. The fixtures are the Python reference oracle, not SAS PROC VARCLUS output. See [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+The fixture freezes the partition exactly, and freezes $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion` at relative tolerance $10^{-8}$ and absolute tolerance $10^{-8}$. It also records that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles. Those rows are the default principal-correlation path. `tests/test_cluster_options.py` covers centroid, covariance, `MAXEIGEN` with `PROPORTION`, own and nearest $R^2$, and observation scoring without changing the frozen rows. The fixtures are the Python reference oracle, not SAS PROC VARCLUS output. See [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
 
 ## Current automatic-default tests
 

@@ -7,9 +7,14 @@
 - Froze the current `cluster_variables` Python-reference output (partition, $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion`) in `tests/fixtures/cluster_variables_parity.json`.
 - Recorded that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles.
 
+### Added
+
+- Optional centroid and principal components, correlation and covariance, `MAXEIGEN` together with `PROPORTION`, `max_clusters`, own and nearest $R^2$, and `score_observations` on the Python reference.
+- `VarClusACE` defaults stay principal correlation with threshold 1. `transform` still returns selected columns.
+
 ### Documentation
 
-- Documented the gap versus SAS PROC VARCLUS: no centroid, no covariance, no PROPORTION stopping rule, and no observation scoring.
+- Documented the PROC VARCLUS options and the differences that remain: divisor $n$, the 181-angle grid, and the historical `max_clusters` threshold.
 
 ## 0.4.0-alpha.1 — 2026-12-07
 
