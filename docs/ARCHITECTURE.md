@@ -34,7 +34,11 @@ flowchart LR
 | `_preprocessing_fit.py` | Fit orchestration, per-feature parallelism, target fallback, numeric candidate search, and target-free encodings. |
 | `_preprocessing_supervised.py` | Vectorized binary, multiclass, and regression encoders based on fold sufficient statistics. |
 | `_preprocessing_types.py` | Internal immutable-by-convention state carried for each original feature. |
-| `clustering.py` | Correlation construction, eigendecomposition, quartimax split, reassignment, local search, and cluster diagnostics. |
+| `_backend.py` | Runtime planner and Python/Rust/GPU correlation dispatch. |
+| `clustering.py` | Correlation dispatch, eigendecomposition, quartimax split, reassignment, local search, and cluster diagnostics. |
+| `rust/src/cpu.rs` | Rayon-parallel float64 CPU correlation. |
+| `rust/src/gpu.rs` | wgpu device discovery, buffers, dispatch, and readback. |
+| `rust/src/correlation.wgsl` | Portable GPU correlation compute shader. |
 | `selector.py` | Public `VarClusACE`, input profiling, screening, adaptive defaults, cluster representative selection, output assembly, and diagnostics. |
 
 ## The three internal spaces
@@ -138,11 +142,15 @@ Each original feature has a `_FeatureState` containing:
 
 ## Current execution backend
 
-The current implementation uses:
+Version 0.4.0a1 uses a hybrid runtime:
 
-- NumPy for vectorized aggregation and linear algebra;
-- pandas for schema-aware handling and diagnostics;
-- scikit-learn for estimator contracts, target typing, and folds;
-- Joblib threads for independent per-feature preprocessing.
+- pandas/scikit-learn/NumPy/Joblib for mixed-data preprocessing and estimator contracts;
+- a PyO3 extension for native kernels;
+- Rayon-parallel Rust float64 correlation as the default native path;
+- a wgpu/WGSL float32 correlation path for sufficiently large workloads;
+- NumPy correlation as a reference and source-only fallback;
+- NumPy eigendecomposition and Python hierarchy/local-search orchestration after correlation.
 
-There is no compiled Rust extension and no GPU backend in `0.3.0a1`. Those are explicit roadmap items.
+`backend="auto"` does not probe the GPU for small problems. Above the current workload threshold it probes a high-performance adapter and may dispatch to GPU. `backend="gpu"` is strict and never silently reports GPU execution while using CPU.
+
+The next architectural migration boundary is the eigensolver/local-search layer.

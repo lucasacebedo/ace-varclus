@@ -20,9 +20,9 @@ No manual imputation, one-hot encoding, WOE calculation, feature-type declaratio
 
 ## Current version
 
-`0.3.0-alpha.1`
+`0.4.0-alpha.1`
 
-The current runtime is a Python/NumPy reference implementation with Joblib thread parallelism across features. Rust and GPU backends are roadmap items, not current capabilities.
+The default clustering runtime is now native when the wheel/source build contains the extension: Rust CPU is used by default for correlation construction, while sufficiently large workloads can be dispatched automatically to a real GPU compute kernel. The NumPy implementation remains the correctness reference and fallback.
 
 ## What the default does
 
@@ -39,6 +39,21 @@ The current runtime is a Python/NumPy reference implementation with Joblib threa
 | Clustering effort | `balanced` through 256 active variables, then `fast`. |
 | Predictive weight | Adapted to leakage-resistant OOF signal. |
 | Representatives | One, or two when a cluster remains materially multidimensional. |
+| Native backend | Rust CPU by default when the native extension is installed. |
+| GPU | Automatic only above a conservative workload threshold; otherwise Rust CPU. |
+
+Backend selection is normally automatic:
+
+```python
+selector = VarClusACE()               # backend="auto"
+selector.fit(X_train, y_train)
+
+print(selector.backend_)              # "rust", "gpu", or "python"
+print(selector.device_)               # GPU device when used
+print(selector.backend_reason_)       # planner decision/fallback reason
+```
+
+For reproducibility or validation, force a backend with `backend="python"`, `backend="rust"`, or strict `backend="gpu"`. Strict GPU mode raises instead of silently falling back.
 
 For a binary risk target whose event is not the largest sorted label:
 

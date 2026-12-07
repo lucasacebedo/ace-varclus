@@ -1,90 +1,84 @@
 # Implementation status
 
-Version documented: **0.3.0a1**.
+Version documented: **0.4.0a1**.
 
 This page is the authoritative boundary between current behavior and future intent.
 
 ## Implemented and exercised by tests
 
-- scikit-learn-compatible `MixedDataEncoder` and `VarClusACE` estimators;
-- pandas DataFrame and two-dimensional array inputs;
-- numeric, categorical, boolean, and datetime inference;
-- user overrides for categorical and numerical columns;
-- explicit missing handling;
-- rare-level pooling and maximum-category control;
-- binary cross-fitted regularized WOE;
-- binary cross-fitted smoothed target-rate encoding;
-- multiclass one-vs-rest cross-fitted WOE;
-- regression cross-fitted smoothed target means;
-- target-free robust numeric scaling and log-frequency categorical encoding;
-- automatic fallback when the target cannot be cross-fitted safely;
-- out-of-fold predictive gain used for selection quality;
-- full-sample IV and mutual information retained only as diagnostics;
-- conservative screening of all-missing, constant, and categorical identifier-like features;
-- non-empty fallback when all variables are screened;
-- divisive correlation-based variable clustering;
-- automatic `fast` versus `balanced` clustering effort;
-- adaptive structural/predictive weighting;
-- adaptive one-or-two representatives per cluster;
-- encoded and original-column output modes;
-- support masks, feature names, cluster summaries, and detailed diagnostics;
-- cross-platform CI on Windows, macOS, and Linux for Python 3.10 and 3.13.
+- scikit-learn-compatible `MixedDataEncoder` and `VarClusACE`;
+- mixed numeric, categorical, boolean, datetime, missing, rare, and unseen values;
+- leakage-resistant cross-fitted WOE/target encodings;
+- target-free robust/frequency fallback;
+- screening, divisive variable clustering, adaptive ranking, and diagnostics;
+- `backend="auto" | "python" | "rust" | "gpu"`;
+- PyO3/maturin native Python extension;
+- Rust 2024 native core;
+- Rayon-parallel CPU correlation;
+- upper-triangular Rust correlation evaluation followed by symmetric mirroring;
+- wgpu compute-shader correlation kernel;
+- hardware-adapter discovery through wgpu;
+- strict GPU execution semantics;
+- conservative automatic CPU/GPU break-even policy;
+- backend, device, and fallback telemetry;
+- NumPy reference backend for parity testing and fallback;
+- source builds and wheel workflows for macOS, Windows, and Linux;
+- Python 3.10 and 3.13 cross-platform CI.
 
-## Implemented but alpha-level
+## Backend behavior
 
-The following contracts exist but may evolve before `1.0`:
+The normal API remains:
 
-- exact thresholds used by `"auto"` policies;
-- names and columns of diagnostic DataFrames;
-- the automatic identifier-like rule;
-- the formula mapping out-of-fold gain to predictive weight;
-- the adaptive second-representative policy;
-- direct multiclass one-vs-rest WOE expansion;
-- internal serialization of `_FeatureState` objects;
-- performance behavior under nested parallelism.
+```python
+selector = VarClusACE()
+```
 
-## Not currently implemented
+With `backend="auto"`:
 
-- Rust native core;
-- Metal, CUDA, Vulkan, WebGPU, or any GPU execution;
-- a `backend` parameter;
-- out-of-core or streaming fit;
-- sparse encoded output;
-- `partial_fit` or online updates;
-- monotonic optimal binning;
-- mixed-integer-programming bin optimization;
-- sample weights;
-- grouped or time-series cross-fitting;
-- survival targets;
-- multilabel targets;
-- true multioutput regression;
-- distributed execution;
-- model-specific wrapper that jointly optimizes downstream estimator performance;
-- automatic persistence format with backward-compatibility guarantees;
-- universal 10× or 1,000× performance claims.
+1. if the native extension is unavailable, the NumPy reference backend is used;
+2. if native code is available and the correlation workload is below the current GPU threshold, Rust CPU is used without probing the GPU;
+3. above the threshold, the runtime probes a high-performance adapter;
+4. a real hardware adapter can execute the wgpu kernel;
+5. a GPU error under automatic mode falls back to Rust CPU and records the reason.
 
-## Important implementation boundaries
+`backend="gpu"` is strict. It raises when a non-CPU hardware adapter cannot be used.
 
-### `y` must be one-dimensional
+The alpha break-even heuristic is deliberately conservative and is not a permanent public threshold.
 
-The current validation rejects two-dimensional targets before target-type dispatch. Multioutput regression is therefore unsupported in practice, even though an unreachable internal branch contains an alpha warning.
+## GPU portability
 
-### `encoding="target"` for multiclass
+The GPU implementation is written once in WGSL/wgpu. Depending on the platform and installed drivers, wgpu can map it to platform graphics/compute backends such as Metal, Direct3D 12, or Vulkan.
 
-The current target dispatcher accepts `"target"` for multiclass, but the supervised encoder still uses one-vs-rest WOE. Treat this value as an alias in the current alpha, not as a multiclass posterior-mean encoder.
+Compilation of the GPU code is part of CI. Runtime GPU correctness/performance must additionally be validated on machines exposing real hardware adapters; ordinary hosted CPU CI is not evidence of GPU speed.
 
-### Numeric identifiers are not automatically screened
+## Implemented but still Python
 
-The identifier-like rule currently applies only to inferred categorical variables. Numeric account numbers or identifiers should be explicitly removed or overridden until a robust numeric-ID detector is added.
+The following expensive stages have not yet moved to Rust:
 
-### Dense materialization
+- categorical dictionary encoding;
+- numeric bin assignment;
+- fold/bin/class sufficient-statistics aggregation;
+- lookup transformation;
+- group-collapse SVD;
+- eigendecomposition;
+- quartimax;
+- local-search eigen updates.
 
-The encoded matrix is materialized densely. Very large `n × q` problems can therefore be memory-bound even when sufficient-statistics aggregation itself is efficient.
+Consequently, 0.4 accelerates the dense correlation stage, not the entire pipeline.
 
-### Historical benchmarks are reference-engine measurements
+## Important boundaries
 
-The benchmark JSON files in the repository measure the Python/NumPy path on a specific machine and synthetic data. They are not Rust/GPU results and are not contractual service-level claims.
+- `y` is one-dimensional;
+- group/time-aware internal cross-fitting is not yet implemented;
+- encoded output is dense;
+- numeric identifiers are not automatically screened;
+- GPU correlation currently uses float32 on device and returns a float64 matrix to the clustering layer;
+- Rust CPU correlation uses float64;
+- exact backend thresholds and telemetry schema remain alpha contracts;
+- no universal 10× or 1,000× speedup is claimed.
 
-## Roadmap intent
+## Next bottleneck
 
-The public API is designed so factorization, bin assignment, sufficient-statistics aggregation, correlation construction, and eigensolver operations can later move to Rust and accelerator kernels without changing normal Python usage. See [Roadmap](ROADMAP.md).
+After native correlation, repeated eigensystem calculations and local-search proposals become the principal wide-data clustering bottleneck. The next native work therefore targets top-two eigenpairs, warm starts, cached eigenstate, and batched candidate evaluation rather than adding more GPU surface area prematurely.
+
+See [Performance](PERFORMANCE.md) and [Roadmap](ROADMAP.md).

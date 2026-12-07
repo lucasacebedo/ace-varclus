@@ -3,14 +3,14 @@
 ## Public imports
 
 ```python
-from varclus_ace import MixedDataEncoder, VarClusACE
+from varclus_ace import MixedDataEncoder, VarClusACE, gpu_info, native_available, native_version
 ```
 
 Current package version:
 
 ```python
 import varclus_ace
-print(varclus_ace.__version__)  # 0.3.0a1
+print(varclus_ace.__version__)  # 0.4.0a1
 ```
 
 # `VarClusACE`
@@ -28,6 +28,7 @@ VarClusACE(
     representatives_per_cluster="auto",
     supervised_weight="auto",
     quality="auto",
+    backend="auto",
     screening="auto",
     output="encoded",
     categorical_features=None,
@@ -61,6 +62,7 @@ VarClusACE(
 | `representatives_per_cluster` | positive integer or `"auto"` | `"auto"` | Explicit fixed count, or adaptive one/two policy. |
 | `supervised_weight` | float in `[0,1]` or `"auto"` | `"auto"` | Weight on predictive score in final representative ranking. |
 | `quality` | string | `"auto"` | Clustering refinement: `auto`, `fast`, `balanced`, or `exact`. |
+| `backend` | string | `"auto"` | Correlation engine: `auto`, `python`, `rust`, or strict `gpu`. |
 | `screening` | string | `"auto"` | `auto` applies conservative prefiltering; `none` keeps all features active. |
 | `output` | string | `"encoded"` | `encoded` returns selected numerical encodings; `original` returns selected raw columns. |
 | `categorical_features` | list of names/indices or `None` | `None` | Explicit categorical overrides. |
@@ -137,7 +139,12 @@ Returns a copy of the complete original-feature diagnostic DataFrame, including 
 | Attribute | Meaning |
 |---|---|
 | `quality_` | Resolved clustering quality. |
-| `cluster_model_` | `ClusterModel` containing clusters, correlation, feature table, and cluster table. |
+| `cluster_model_` | `ClusterModel` containing clusters, correlation, feature table, cluster table, and backend telemetry. |
+| `backend_` | Actual correlation backend used: `python`, `rust`, or `gpu`. |
+| `device_` | GPU device/backend description when GPU execution was used, otherwise `None`. |
+| `backend_reason_` | Planner/fallback explanation when applicable. |
+| `native_available_` | Whether the compiled extension was available. |
+| `gpu_available_` | In 0.4 alpha, whether GPU execution was actually selected for this fit. Use `gpu_info()` for explicit device discovery. |
 | `signal_strength_` | Normalized strength derived from the upper quartile of positive OOF gains. |
 | `supervised_weight_` | Resolved predictive weight. |
 | `representatives_per_cluster_` | Dictionary from cluster ID to selected count. |
@@ -279,3 +286,23 @@ Returns one row per original feature.
 | `VarClusACE(output="encoded")` | Dense NumPy array. |
 | `VarClusACE(output="original")` with DataFrame input | DataFrame. |
 | `VarClusACE(output="original")` with array input | NumPy array. |
+
+
+# Native backend utilities
+
+```python
+from varclus_ace import gpu_info, native_available, native_version
+
+native_available()
+native_version()
+gpu_info()
+```
+
+`gpu_info()` returns a dictionary with `available`, `name`, `backend`, `device_type`, and `reason`.
+
+## Backend semantics
+
+- `auto`: NumPy only when the extension is missing; otherwise Rust CPU, with conditional GPU dispatch for large correlation workloads.
+- `python`: force the NumPy reference correlation.
+- `rust`: force native float64 CPU correlation.
+- `gpu`: require a usable hardware GPU adapter and execute the float32 wgpu kernel; no silent CPU fallback.

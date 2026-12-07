@@ -2,7 +2,7 @@
 
 ## Scope
 
-The current package is a Python/NumPy reference engine with Joblib thread parallelism across original features. It has no Rust extension and no GPU backend. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
+Version 0.4.0a1 adds a compiled Rust correlation engine and a real wgpu compute kernel while retaining the Python/NumPy engine as the reference. Preprocessing, eigensolvers, and local-search control flow remain Python/NumPy in this alpha. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
 
 ## Performance model by stage
 
@@ -226,6 +226,22 @@ A serious release benchmark should vary:
 
 Every result should report wall time, CPU time, peak RSS, output width, selected width, actual resolved policies, and numerical/selection parity.
 
+## 0.4 native correlation implementation
+
+The Rust CPU path computes means/scales in parallel with Rayon and evaluates only the upper triangle of the symmetric correlation matrix before mirroring it. Calculations remain float64.
+
+The GPU path sends a contiguous float32 clustering matrix to a wgpu storage buffer. A WGSL compute shader evaluates correlation pairs, writes the dense matrix, and reads it back before the Python clustering hierarchy continues.
+
+The automatic planner deliberately avoids device discovery for small workloads. The initial alpha GPU gate is:
+
+```math
+p_a \ge 48
+\quad\text{and}\quad
+n p_a^2 \ge 50{,}000{,}000.
+```
+
+This is a safety heuristic, not a measured universal optimum. It will be replaced by hardware-calibrated break-even data.
+
 ## Bottleneck-removal sequence
 
 ### Phase 1: profile and avoid work
@@ -237,7 +253,7 @@ Every result should report wall time, CPU time, peak RSS, output width, selected
 - avoid dense encoded columns that are not needed for clustering or final output;
 - separate tuning sample from full transformation pass.
 
-### Phase 2: Rust CPU kernels
+### Phase 2: Rust CPU kernels — started in 0.4
 
 Highest-priority kernels:
 
@@ -245,7 +261,7 @@ Highest-priority kernels:
 2. quantile/bin assignment;
 3. fold/bin/class aggregation;
 4. lookup transformation;
-5. fused centering/scaling/correlation;
+5. fused centering/scaling/correlation — **native correlation implemented in 0.4**;
 6. top-two eigenpairs and leading-eigenpair updates.
 
 Expected benefits come from lower Python overhead, predictable memory layout, SIMD, thread control, and fewer temporary allocations.
@@ -261,11 +277,11 @@ Expected benefits come from lower Python overhead, predictable memory layout, SI
 
 These improvements are more important than simply moving a full dense eigendecomposition to faster hardware.
 
-### Phase 4: GPU/accelerator path
+### Phase 4: GPU/accelerator path — started early in 0.4
 
 Potential accelerator kernels:
 
-- large dense correlation GEMM;
+- large dense correlation / pairwise kernel — **initial wgpu implementation in 0.4**;
 - batched sufficient-statistics reductions;
 - batched projection/reassignment;
 - batched small/medium eigenproblems;
@@ -297,7 +313,7 @@ The project must never present the target as a universal property. Claims requir
 
 ## Performance acceptance gates
 
-Before a native backend becomes default:
+Before stronger native/GPU performance claims or additional accelerated stages become default:
 
 1. encoded values agree with the reference within documented tolerance;
 2. cluster partitions and selected variables meet parity criteria;

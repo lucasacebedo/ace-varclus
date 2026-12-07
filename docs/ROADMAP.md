@@ -1,156 +1,104 @@
 # Roadmap
 
-The roadmap preserves a simple Python API while progressively replacing expensive reference operations with validated native kernels.
+The roadmap preserves a minimal Python API while moving bottlenecks into validated native kernels.
 
-## Versioning principles
-
-- alpha releases can change automatic thresholds and diagnostic schema;
-- beta freezes the primary estimator API and serialized-state design;
-- release candidates focus on parity, packaging, documentation, and reproducibility;
-- `1.0` requires stable behavior and evidence-backed performance claims.
-
-## 0.3 alpha — adaptive Python reference
+## 0.4 alpha — Rust + first GPU backend
 
 Current line:
 
-- mixed-data preprocessing;
-- leakage-resistant encodings;
-- conservative screening;
-- divisive variable clustering;
-- adaptive quality, predictive weight, and representatives;
-- comprehensive diagnostics;
-- full technical documentation.
+- PyO3/maturin native extension;
+- Rust 2024;
+- Rayon-parallel float64 CPU correlation;
+- symmetric upper-triangle CPU optimization;
+- wgpu/WGSL GPU correlation;
+- automatic Rust/GPU planner;
+- strict GPU mode;
+- NumPy reference/fallback;
+- backend/device/fallback telemetry;
+- cross-platform source builds and wheel workflow.
 
-Remaining 0.3 work:
+0.4 acceptance:
 
-- estimator check suite expansion;
-- property-based tests;
-- grouped/time-aware design specification;
-- richer benchmark matrix;
-- stable diagnostic column draft;
-- example notebooks/scripts derived from docs.
+- Rust correlation parity with NumPy;
+- clustering parity on deterministic fixtures;
+- install/test matrix on Windows, macOS, and Linux;
+- GPU code compilation on supported targets;
+- hardware GPU validation before publishing speed claims;
+- small workloads remain on CPU by default.
 
-## 0.4 alpha — native preprocessing core
-
-Goals:
-
-- Rust dictionary encoding for categoricals;
-- Rust numeric bin assignment;
-- Rust fold/bin/class sufficient-statistics aggregation;
-- Rust lookup transformation;
-- PyO3/maturin wheels for macOS, Windows, and Linux;
-- exact reference parity fixtures;
-- automatic Python fallback when native extension is unavailable.
-
-Acceptance:
-
-- exact integer-code/count parity;
-- encoded float parity within tolerance;
-- no feature-selection differences on reference corpus;
-- end-to-end improvement on large mixed datasets;
-- no regression on small datasets beyond startup overhead thresholds.
-
-## 0.5 alpha — native correlation and top eigenpairs
+## 0.5 alpha — native top eigenpairs
 
 Goals:
 
-- fused centering/scaling/correlation;
-- tiled symmetric correlation construction;
-- top-two eigenpair solver instead of full eigendecomposition where beneficial;
+- compute only the first two eigenpairs where the algorithm only needs two;
+- Rust symmetric eigensolver path;
+- block power/Lanczos/LOBPCG evaluation;
 - warm starts from parent clusters;
 - cached cluster eigenstate;
-- explicit backend telemetry.
+- deterministic tie handling.
 
-Acceptance:
-
-- correlation parity;
-- eigen-subspace parity;
-- exact cluster partition on non-tie fixtures;
-- documented tie behavior;
-- reduced wall time and peak allocations for wide data.
+This is the next major bottleneck after correlation.
 
 ## 0.6 alpha — incremental local search
 
 Goals:
 
-- bordered/rank-one leading-eigenpair updates for candidate moves;
+- bordered/rank-one eigen updates for candidate variable moves;
+- cache unchanged cluster objectives;
 - batch ambiguity scoring;
-- exact verification of accepted moves;
-- cached objective values;
-- deterministic parallel candidate evaluation.
+- parallel candidate evaluation;
+- exact verification before accepting approximate proposals.
 
-Acceptance:
-
-- objective never decreases on accepted moves;
-- reference partition parity for exact mode;
-- bounded approximation error for balanced mode if algorithms diverge;
-- substantial speedup on search-dominated synthetic clusters.
-
-## 0.7 beta — accelerator backend
+## 0.7 beta — GPU optimization and calibration
 
 Goals:
 
-- GPU correlation and reduction kernels;
-- Metal support for Apple silicon;
-- CUDA support for NVIDIA;
-- Vulkan/WebGPU evaluation for portable Windows acceleration;
-- measured CPU/GPU break-even planner;
-- strict `backend="gpu"` failure semantics;
-- observable actual backend.
+- tiled/shared-memory correlation kernel;
+- measured device break-even model rather than a fixed heuristic;
+- batched projections and reassignment;
+- accelerator sufficient-statistics reductions where beneficial;
+- real Apple-silicon and Windows/NVIDIA/AMD benchmark corpus;
+- transfer time and compilation/startup included in measurements.
 
-Acceptance:
-
-- no silent fallback under strict mode;
-- parity and predictive gates;
-- transfer time included in benchmarks;
-- stable wheel installation and device discovery;
-- small datasets stay on CPU when faster.
-
-## 0.8 beta — scale and data ecosystem
+## 0.8 beta — native mixed-data preprocessing
 
 Goals:
 
-- Arrow/Polars zero-copy inputs where possible;
-- chunked/streaming sufficient statistics;
-- tiled or out-of-core correlation;
-- optional sparse outputs;
-- memory budget planner;
-- transform streaming.
+- Rust categorical dictionary encoding;
+- numeric bin assignment;
+- fold/bin/class aggregation;
+- lookup transformation;
+- reduced Python-object/string overhead;
+- Arrow/Polars zero-copy investigation.
 
 ## 0.9 release candidate
 
-Goals:
-
-- stable public constructors and methods;
-- deprecation policy;
+- stable public constructors;
 - serialized-state versioning;
 - complete estimator checks;
-- independent benchmark reproduction;
-- security and supply-chain review;
-- API and mathematical specification freeze;
-- migration guide from alpha/beta.
-
-## 1.0 stable
-
-Required evidence:
-
-- cross-platform wheels;
+- reproducible wheel/release pipeline;
 - reference/native parity corpus;
-- stable diagnostics core;
-- validated binary, multiclass, regression, and target-free behavior;
-- group/time-aware leakage controls or an explicit stable limitation;
-- documented performance envelope;
-- no universal performance claim unsupported by raw benchmarks;
-- production-grade installation, API, and governance documentation.
+- independent performance reproduction;
+- API and mathematical specification freeze.
 
-## Post-1.0 research tracks
+## 1.0
 
-- downstream-model-aware nested subset optimization;
-- stability selection and bootstrap cluster consensus;
-- supervised cluster split objectives;
-- monotonic/optimal binning modes;
-- sample weights and cost-sensitive targets;
-- fairness-aware representative constraints;
-- federated/distributed sufficient statistics;
+Requires:
+
+- robust cross-platform wheels;
+- stable default backend planner;
+- documented numerical tolerances;
+- validated binary/multiclass/regression/target-free behavior;
+- documented CPU/GPU performance envelope;
+- no unsupported universal speed claim.
+
+## Post-1.0 research
+
+- downstream-model-aware selection;
+- stability/consensus clustering;
+- supervised split objectives;
+- monotonic optimal binning;
+- sample weights/cost-sensitive targets;
+- distributed sufficient statistics;
 - online drift updates;
-- reinforcement from repeated modeling pipelines while preserving validation isolation.
+- learning from repeated model-development pipelines without contaminating validation.
