@@ -1,0 +1,19 @@
+[package]
+name = "varclus-ace-native"
+version = "0.4.0-alpha.1"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/lucasacebedo/ace-varclus"
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+bytemuck = { version = "1.24", features = ["derive"] }
+numpy = "0.30.0"
+pollster = "0.4"
+pyo3 = { version = "0.30.1", features = ["extension-module"] }
+rayon = "1.11"
+wgpu = "31.0.1"
