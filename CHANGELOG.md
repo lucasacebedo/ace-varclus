@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+- Added a complete documentation portal and MkDocs configuration.
+- Added an implementation-level mathematical specification with exact formulas for binning, WOE, target means, multiclass encoding, clustering, diagnostics, and selection.
+- Added full API, diagnostics, integration, edge-case, performance, validation, reproducibility, roadmap, glossary, FAQ, and worked-example documentation.
+- Added an explicit implemented-versus-roadmap capability boundary.
+- Expanded the research register and BibTeX references.
+- Added strict documentation CI.
+
 ## 0.3.0-alpha.1 — 2026-12-07
 
 - Made `quality="auto"` the default, using balanced refinement up to 256 active variables and fast refinement for wider datasets.

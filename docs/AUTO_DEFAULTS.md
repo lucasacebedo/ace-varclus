@@ -1,129 +1,199 @@
-# Automatic defaults — 0.3 alpha
+# Automatic defaults
 
-## Objective
-
-The default constructor must be the preferred production path:
+The design principle of `0.3` is that the no-argument constructor should be the preferred path:
 
 ```python
 selector = VarClusACE()
 ```
 
-A user should not have to decide how to encode mixed data, handle missing values, identify unusable variables, choose clustering effort, balance structural and predictive evidence, or decide whether a cluster needs one or two representatives.
+Automatic behavior is conservative. It removes only clearly unusable variables or categorical identifiers without validated out-of-fold signal. It does not perform broad univariate pruning because weak marginal variables can still matter through interactions or nonlinear downstream models.
 
-The automatic policy is conservative. It removes only variables that are unusable or strongly resemble identifiers without validated predictive evidence. It does not apply a broad univariate feature-selection threshold to ordinary variables because that could remove interaction effects.
+## Complete default policy
 
-## Processing sequence
+| Decision | Default resolution |
+|---|---|
+| Target encoding | Binary WOE, multiclass one-vs-rest WOE, regression target mean, or target-free robust/frequency encoding. |
+| Cross-fitting folds | Up to five, reduced to the smallest class count or sample count. |
+| Optimization budget | `thorough`, `balanced`, or `fast` from $n\times p$. |
+| Numeric bin candidates | Adaptive quantile-bin candidate set. |
+| Smoothing | Selected by out-of-fold target-specific loss. |
+| Missing values | Explicit supervised bin/level or robust target-free treatment. |
+| Rare categories | Absolute/relative pooling with a 256-category default cap. |
+| Screening | All-missing, constant, and categorical identifier-like variables. |
+| Clustering quality | `balanced` through 256 active variables, then `fast`. |
+| Split threshold | Second eigenvalue threshold of 1.0. |
+| Predictive weight | Zero without safe supervision; otherwise 0.35 to 0.65 from signal strength. |
+| Representatives | One, or two for materially multidimensional clusters. |
+| Output | Selected encoded columns. |
+| Random seed | 42. |
+| Parallelism | `n_jobs=None`; explicit opt-in recommended for full-machine parallelism. |
 
-1. Infer numerical, categorical, boolean, and datetime types.
-2. Build leakage-resistant supervised encodings when a valid target exists.
-3. Build a target-free robust representation otherwise.
-4. Collapse multi-output encodings to one clustering representation per original feature.
-5. Profile each original input.
-6. Screen clearly unusable features.
-7. Resolve clustering effort from the number of active variables.
-8. Build the variable hierarchy.
-9. Blend structural separation with out-of-fold predictive quality.
-10. Retain one or two representatives from each cluster.
-11. Return encoded or original selected columns.
+## Optimization budget
 
-## Conservative screening
+Let
 
-`screening="auto"` removes a feature before the correlation matrix is constructed when one of the following conditions holds.
+```text
+work = n_rows * n_original_features
+```
 
-### All missing
+The default resolves to:
 
-No observed value exists in the training data.
+```text
+work > 50,000,000  -> fast
+work >  5,000,000  -> balanced
+otherwise          -> thorough
+```
 
-### Constant
+Strict greater-than comparisons are used.
 
-The input has at most one observed value or its clustering representation has effectively zero variance.
+### Consequences
 
-### Identifier-like
+`fast` evaluates one heuristic bin count and smoothing 2.0. `balanced` evaluates a compact candidate grid. `thorough` evaluates the widest current alpha grid.
 
-A supervised categorical feature is classified as identifier-like only when all of the following are true:
+## Automatic integer typing
+
+An integer is treated as categorical only when:
+
+- its unique count is no greater than `min(32, max(8, floor(sqrt(n))))`; and
+- its unique ratio is no greater than 2%.
+
+Override with:
+
+```python
+VarClusACE(integer_as_categorical=True)
+VarClusACE(integer_as_categorical=False)
+VarClusACE(categorical_features=["region_code"])
+VarClusACE(numerical_features=["ordinal_score"])
+```
+
+## Automatic missing indicators
+
+In target-free numeric mode, a missing indicator is added when missing values are observed. In supervised mode, missing is represented as an explicit bin when seen during fit, so a separate indicator is not added.
+
+## Screening
+
+### `all_missing`
+
+No observed input value.
+
+### `constant`
+
+At most one observed value or clustering-representation variance at or below $10^{-12}$.
+
+### `identifier_like`
+
+Only in supervised mode and only for categorical variables:
 
 - at least 50 observed categories;
-- at least 95% of observed rows have distinct categories;
-- fold-excluded predictive gain is at most 0.1%.
+- at least 95% unique among observed rows;
+- out-of-fold predictive gain at or below 0.001.
 
-The predictive requirement is essential. A high-cardinality variable with genuine out-of-fold signal is not removed merely because it has many levels.
+A high-cardinality variable with genuine out-of-fold signal remains active.
 
-If every feature is screened, one non-empty feature is marked `fallback` and retained. This guarantees a non-empty transformer output.
+### `fallback`
 
-To disable screening:
+If screening would leave no active variables, one feature is retained. The highest-quality non-all-missing variable is preferred; if every column is all missing, the first original feature is retained.
+
+Disable all selector screening with:
 
 ```python
 VarClusACE(screening="none")
 ```
 
-## Adaptive clustering effort
+Preprocessing still handles missing, rare levels, and unknown values.
 
-`quality="auto"` resolves to:
+## Automatic clustering effort
 
-- `balanced` for up to 256 active variables;
-- `fast` above 256 active variables.
-
-This threshold is based on active variables after screening, because eigensolver and local-search cost depend on the correlation-matrix width rather than the original raw width.
-
-`exact` remains an explicit validation mode.
-
-## Adaptive predictive weighting
-
-Structural quality is:
+After screening:
 
 ```text
-1 / (1 + RS_Ratio)
+active features <= 256 -> balanced
+active features >  256 -> fast
 ```
 
-Predictive quality is the fold-excluded improvement relative to a prior-only baseline. The selector estimates signal reliability from the upper quartile of positive predictive gains.
+Use `quality="exact"` only for small reference studies. An explicit `quality` overrides the automatic rule.
 
-When no safe supervised encoding exists, predictive weight is zero. Otherwise the automatic weight ranges from 0.35 to 0.65 as validated signal becomes stronger.
+## Automatic predictive weight
 
-This prevents tiny random differences in out-of-fold loss from dominating a stable structural representative while allowing clear predictive evidence to choose the better member of a correlated group.
+Let $q_j$ be leakage-resistant out-of-fold predictive gain. Positive gains are summarized by their 75th percentile $q_{0.75}$.
 
-## Adaptive representatives
+```text
+signal_strength = clip(q75 / 0.05, 0, 1)
+```
 
-A cluster normally contributes one variable.
+When a safe supervised target exists:
 
-The default keeps two variables when:
+```text
+supervised_weight = 0.35 + 0.30 * signal_strength
+```
 
-- the cluster contains at least two variables; and
-- its second eigenvalue is at least 0.75.
+Thus the weight lies between 0.35 and 0.65. Without safe supervised evidence it is exactly zero.
 
-It also keeps two from large clusters whose first component explains less than 60% of the cluster variance.
+The final score is:
 
-This avoids discarding a meaningful second axis from a cluster that is below the split threshold but is still materially multidimensional. An explicit integer in `representatives_per_cluster` overrides this policy.
+```text
+selection_score = (1 - weight) * structural_score
+                  + weight * predictive_score
+```
 
-## Diagnostics
+where `structural_score = 1 / (1 + rs_ratio)` and `predictive_score` is percentile rank multiplied by signal strength.
 
-The fitted selector exposes:
+## Automatic representatives
+
+One representative is retained unless:
+
+```text
+eigenvalue_2 >= 0.75
+```
+
+or
+
+```text
+cluster size >= 5 and eigenvalue_1 / cluster size < 0.60
+```
+
+Then two are retained. The rule is capped by actual cluster size.
+
+## Default event class
+
+For a binary target, the largest sorted label is the event. This is a convenience convention, not a credit-risk semantic rule.
+
+Use:
 
 ```python
-selector.feature_status_
-selector.active_features_
-selector.dropped_features_
-selector.screening_summary_
+VarClusACE(positive_label="bad")
+```
+
+when the event label is not the largest sorted value.
+
+## Default unknown values
+
+- binary WOE: neutral WOE zero unless mapped to an existing rare bucket;
+- binary target rate: global smoothed prior;
+- regression: global target mean;
+- multiclass WOE: zero vector;
+- target-free categorical: rare log-frequency when a rare bucket exists, otherwise add-one unknown frequency;
+- target-free numeric: fitted median/scale and optional missing indicator.
+
+## Why `n_jobs` is not `-1` by default
+
+A library-level default of `-1` can oversubscribe CPUs when the transformer is inside an outer parallel cross-validation or hyperparameter search. `None` follows Joblib's active backend and is safer compositionally. For a single standalone fit:
+
+```python
+VarClusACE(n_jobs=-1)
+```
+
+is appropriate.
+
+## Inspect resolved defaults
+
+```python
+selector.preprocessor_.optimization_
 selector.quality_
 selector.signal_strength_
 selector.supervised_weight_
 selector.representatives_per_cluster_
+selector.feature_status_
+selector.best_params_
+selector.diagnostics_
 ```
-
-`feature_diagnostics()` combines:
-
-- input type and dtype;
-- unique count and unique ratio;
-- missing rate;
-- encoding mode and smoothing;
-- out-of-fold loss and gain;
-- information value or mutual information where applicable;
-- cluster membership;
-- own-cluster and nearest-cluster R²;
-- structural, predictive, and final selection scores;
-- screening and selected status.
-
-## Design boundary
-
-The automatic screen deliberately does not remove every variable with weak univariate target association. Such a rule could discard variables that are useful only through interactions, nonlinear splits, or conditional effects.
-
-Broader predictive pruning should be a separate, explicitly validated stage using the final model family and nested cross-validation.

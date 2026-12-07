@@ -36,10 +36,19 @@ dev = [
   "mypy>=1.14",
   "build>=1.2",
 ]
+docs = [
+  "mkdocs>=1.6",
+  "mkdocs-material>=9.5",
+  "pymdown-extensions>=10.0",
+]
+benchmark = [
+  "psutil>=6",
+]
 
 [project.urls]
 Repository = "https://github.com/lucasacebedo/ace-varclus"
 Issues = "https://github.com/lucasacebedo/ace-varclus/issues"
+Documentation = "https://github.com/lucasacebedo/ace-varclus/tree/main/docs"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

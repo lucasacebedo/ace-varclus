@@ -1,11 +1,86 @@
 # Contributing
 
+## Development environment
+
 ```bash
+git clone https://github.com/lucasacebedo/ace-varclus.git
+cd ace-varclus
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-python -m pip install -e ".[dev]"
+```
+
+Activate the environment:
+
+```bash
+# macOS/Linux
+source .venv/bin/activate
+
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+Install:
+
+```bash
+python -m pip install -U pip
+python -m pip install -e ".[dev,docs]"
+```
+
+## Required checks
+
+```bash
 pytest -q
+python -m compileall -q src tests examples
+mkdocs build --strict
+```
+
+Run Ruff when changing Python source:
+
+```bash
 ruff check src tests examples
 ```
 
-Changes to supervised encoding must include leakage tests. Performance changes must report end-to-end time, memory, selected-feature agreement, and downstream validation quality. Do not compare only isolated kernels.
+## Numerical changes
+
+A pull request changing preprocessing, clustering, or selection mathematics must include:
+
+- the exact formula or algorithmic change;
+- motivation and expected effect;
+- tests covering ordinary and adversarial cases;
+- comparison against current reference outputs;
+- any changed automatic threshold;
+- impact on determinism, leakage, performance, and diagnostics;
+- documentation updates in `MATHEMATICAL_SPECIFICATION.md` and the relevant focused page.
+
+Do not change a formula only in documentation or only in code.
+
+## Performance changes
+
+Performance claims require:
+
+- reproducible benchmark command;
+- raw JSON output;
+- hardware, OS, Python, NumPy, and BLAS metadata;
+- warm-up/repetition method;
+- actual resolved automatic policies;
+- peak memory;
+- numerical and selection parity;
+- downstream predictive checks when approximation changes.
+
+## Public API changes
+
+- constructor arguments must remain cloneable;
+- learned attributes end in `_`;
+- new behavior should default to `"auto"` only when safe and documented;
+- deprecations should warn before removal once the project reaches beta;
+- support masks remain defined over original features;
+- output feature names must match returned columns.
+
+## Documentation style
+
+- describe implemented behavior, not intended behavior;
+- mark roadmap capabilities explicitly;
+- include exact default thresholds;
+- use original-feature, encoded-column, and clustering-representation terminology consistently;
+- keep formulas synchronized with code;
+- label synthetic examples as illustrative;
+- do not convert historical benchmark results into universal claims.

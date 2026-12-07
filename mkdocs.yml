@@ -1,0 +1,75 @@
+site_name: varclus-ace
+site_description: Mixed-data variable clustering and automatic feature preselection
+repo_url: https://github.com/lucasacebedo/ace-varclus
+repo_name: lucasacebedo/ace-varclus
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+
+nav:
+  - Home: index.md
+  - Documentation index: README.md
+  - Getting started: GETTING_STARTED.md
+  - Concepts:
+      - Architecture: ARCHITECTURE.md
+      - Implementation status: IMPLEMENTATION_STATUS.md
+      - Mathematical specification:
+          - Overview: MATHEMATICAL_SPECIFICATION.md
+          - Foundations: MATHEMATICS_FOUNDATIONS.md
+          - Supervised encoding: MATHEMATICS_SUPERVISED.md
+          - Variable clustering mathematics: MATHEMATICS_CLUSTERING.md
+          - Selection and complexity: MATHEMATICS_SELECTION.md
+      - Mixed-data preprocessing: PREPROCESSING.md
+      - Mixed-data design summary: MIXED_DATA.md
+      - Variable clustering: VARIABLE_CLUSTERING.md
+      - Automatic defaults: AUTO_DEFAULTS.md
+  - Reference:
+      - API reference: API_REFERENCE.md
+      - Diagnostics: DIAGNOSTICS.md
+      - Edge cases: EDGE_CASES.md
+      - Glossary: GLOSSARY.md
+      - FAQ: FAQ.md
+  - Integration:
+      - scikit-learn integration: SCIKIT_LEARN_INTEGRATION.md
+      - Reproducibility and governance: REPRODUCIBILITY.md
+  - Engineering:
+      - Performance: PERFORMANCE.md
+      - Validation: VALIDATION.md
+      - Roadmap: ROADMAP.md
+  - Worked example: EXAMPLE_150_VARIABLES.md
+  - Research:
+      - Register: research/README.md
+      - Source links: research/SOURCES.md
+  - Resumen en español: README_ES.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+plugins:
+  - search
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js

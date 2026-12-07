@@ -1,8 +1,8 @@
 # varclus-ace
 
-`varclus-ace` is a mixed-type variable-clustering and automatic feature-preselection transformer for tabular machine-learning pipelines. It accepts numerical, categorical, boolean, datetime, missing, and previously unseen values directly.
+`varclus-ace` is a scikit-learn-compatible transformer for automatic preprocessing, variable clustering, and feature preselection on mixed tabular data.
 
-The default API remains deliberately small:
+It accepts numerical, categorical, boolean, datetime, missing, and previously unseen values directly.
 
 ```python
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -16,124 +16,35 @@ model = make_pipeline(
 model.fit(X_train, y_train)
 ```
 
-No manual imputation, one-hot encoding, WOE calculation, feature-type declaration, or clustering configuration is required for ordinary pandas DataFrames.
+No manual imputation, one-hot encoding, WOE calculation, feature-type declaration, or clustering configuration is required for an ordinary pandas DataFrame.
 
-For binary risk targets whose event is not the largest sorted label, declare it explicitly:
+## Current version
+
+`0.3.0-alpha.1`
+
+The current runtime is a Python/NumPy reference implementation with Joblib thread parallelism across features. Rust and GPU backends are roadmap items, not current capabilities.
+
+## What the default does
+
+| Problem | Automatic behavior |
+|---|---|
+| Binary target | Cross-fitted regularized WOE. |
+| Multiclass target | Cross-fitted one-vs-rest WOE vector. |
+| Regression target | Cross-fitted smoothed target mean. |
+| No safe target | Robust numeric scaling and smoothed log-frequency categorical encoding. |
+| Missing values | Explicit supervised bin/level or robust target-free treatment. |
+| Rare levels | Absolute/relative pooling with an automatic cap. |
+| Constants/all-missing | Screened before clustering. |
+| Categorical IDs without OOF signal | Screened before clustering. |
+| Clustering effort | `balanced` through 256 active variables, then `fast`. |
+| Predictive weight | Adapted to leakage-resistant OOF signal. |
+| Representatives | One, or two when a cluster remains materially multidimensional. |
+
+For a binary risk target whose event is not the largest sorted label:
 
 ```python
 selector = VarClusACE(positive_label="bad")
 ```
-
-## Default behavior
-
-`VarClusACE()` now resolves the complete preprocessing and selection policy from the training data.
-
-| Decision | Automatic default |
-|---|---|
-| Binary target | Cross-fitted, regularized WOE |
-| Multiclass target | Cross-fitted one-vs-rest WOE vector |
-| Regression target | Cross-fitted smoothed target mean |
-| No usable target | Robust numeric scaling and categorical log frequency |
-| Missing values | Explicit supervised bin/level or robust target-free treatment |
-| Constant/all-missing variables | Screened before clustering |
-| High-cardinality categorical identifiers without OOF signal | Screened before clustering |
-| Clustering effort | `balanced` up to 256 active variables, then `fast` |
-| Predictive weight | Adapted to the reliability of out-of-fold signal |
-| Representatives per cluster | One by default; two when the cluster remains materially two-dimensional |
-
-If every input variable is degenerate, the selector keeps one fallback column so that the pipeline still executes instead of returning an empty design matrix.
-
-The full policy is documented in [Automatic defaults](docs/AUTO_DEFAULTS.md).
-
-## Leakage resistance
-
-`fit_transform(X_train, y_train)` produces out-of-fold encodings: each training observation is encoded without using its own target. The mappings fitted on all training rows are retained only for `transform(X_test)` and production scoring.
-
-Consequently, this is intentional:
-
-```python
-encoder.fit_transform(X, y) != encoder.fit(X, y).transform(X)
-```
-
-Keep `VarClusACE` inside the model pipeline so every external cross-validation split refits preprocessing, screening, clustering, and selection using only its training fold.
-
-Predictive ranking uses fold-excluded gain relative to a fold-excluded prior-only baseline. Information value and mutual information remain available as descriptive diagnostics, but they do not drive selection by themselves.
-
-## Direct preprocessing
-
-```python
-from varclus_ace import MixedDataEncoder
-
-encoder = MixedDataEncoder()
-X_train_encoded = encoder.fit_transform(X_train, y_train)
-X_test_encoded = encoder.transform(X_test)
-
-print(encoder.get_feature_names_out())
-print(encoder.feature_diagnostics())
-```
-
-A target with one class, no variation, or too few observations for safe cross-fitting triggers a warning and an automatic target-free fallback. The reason is available in `encoder.fallback_reason_`.
-
-## Native categorical downstream models
-
-For estimators with strong native categorical handling, use supervised encoding only for redundancy analysis and return selected raw columns:
-
-```python
-selector = VarClusACE(output="original")
-
-X_train_selected = selector.fit_transform(X_train, y_train)
-X_test_selected = selector.transform(X_test)
-```
-
-The returned DataFrame preserves original categories and missing values.
-
-## Large datasets
-
-The encoder aggregates sufficient statistics once by feature, fold, bin, and class. It does not construct a one-hot matrix and does not refit the encoder separately for every fold.
-
-The default is already adaptive:
-
-```python
-selector = VarClusACE(n_jobs=-1)
-```
-
-`optimization="auto"` reduces binning and smoothing search as `n × p` grows. `quality="auto"` reduces clustering refinement for wide datasets. Default screening also removes unusable columns before the correlation and eigensolver stages.
-
-Explicit controls remain available:
-
-```python
-selector = VarClusACE(
-    optimization="fast",
-    quality="fast",
-    screening="none",
-)
-```
-
-`screening="none"` restores the unfiltered clustering path for audit or parity studies.
-
-## Diagnostics
-
-```python
-selector.selected_features_
-selector.selected_encoded_features_
-selector.active_features_
-selector.dropped_features_
-selector.feature_status_
-selector.best_params_
-selector.diagnostics_
-selector.cluster_summary()
-selector.feature_diagnostics()
-```
-
-Feature status values are:
-
-- `active`: used in clustering;
-- `constant`: no usable variation after preprocessing;
-- `all_missing`: no observed value;
-- `identifier_like`: high-cardinality categorical variable without out-of-fold predictive gain;
-- `fallback`: retained only because every candidate was otherwise screened.
-
-The cluster summary reports how many representatives were retained from each cluster. Feature diagnostics combine input profile, encoding diagnostics, structural R² measures, predictive quality, final score, and selection status.
 
 ## Installation from source
 
@@ -141,36 +52,93 @@ The cluster summary reports how many representatives were retained from each clu
 git clone https://github.com/lucasacebedo/ace-varclus.git
 cd ace-varclus
 python -m pip install -e .
+```
+
+Development:
+
+```bash
+python -m pip install -e ".[dev]"
 pytest -q
 ```
 
-## Status
+Documentation:
 
-Current version: `0.3.0-alpha.1`.
+```bash
+python -m pip install -e ".[docs]"
+mkdocs serve
+```
 
-Implemented:
+## Minimal use
 
-- automatic mixed numerical/categorical/datetime preprocessing;
-- binary WOE, multiclass WOE, regression target means, and target-free fallback;
-- explicit missing, rare, unknown, and degenerate-target handling;
-- leakage-resistant encodings and predictive ranking;
-- conservative default feature screening;
-- adaptive clustering effort and supervised weighting;
-- adaptive one-or-two representatives per cluster;
-- encoded or original-column output;
-- scikit-learn pipeline, cloning, feature-name, and support-mask contracts;
-- cross-platform CI on Windows, macOS, and Linux.
+```python
+from varclus_ace import VarClusACE
 
-The current preprocessing layer remains the validated Python reference. Native Rust kernels will target category factorization, bin assignment, sufficient-statistics aggregation, matrix materialization, and correlation construction in that order.
+selector = VarClusACE()
+X_train_selected = selector.fit_transform(X_train, y_train)
+X_test_selected = selector.transform(X_test)
 
-## Technical documents
+print(selector.selected_features_)
+print(selector.cluster_summary())
+print(selector.feature_diagnostics())
+```
 
+Keep the selector inside the model pipeline during external validation. Fitting it before cross-validation leaks preprocessing and selection decisions from validation folds.
+
+## Native categorical downstream models
+
+Use encoded values internally for selection but return selected raw columns:
+
+```python
+selector = VarClusACE(output="original")
+X_train_selected = selector.fit_transform(X_train, y_train)
+X_test_selected = selector.transform(X_test)
+```
+
+## Diagnostics
+
+```python
+selector.input_profile_
+selector.feature_status_
+selector.active_features_
+selector.dropped_features_
+selector.selected_features_
+selector.selected_encoded_features_
+selector.best_params_
+selector.diagnostics_
+selector.cluster_summary()
+selector.feature_diagnostics()
+```
+
+## Documentation
+
+- [Documentation index](docs/README.md)
+- [Getting started](docs/GETTING_STARTED.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Implementation status](docs/IMPLEMENTATION_STATUS.md)
+- [Mathematical specification](docs/MATHEMATICAL_SPECIFICATION.md)
+- [Mixed-data preprocessing](docs/PREPROCESSING.md)
+- [Variable clustering](docs/VARIABLE_CLUSTERING.md)
 - [Automatic defaults](docs/AUTO_DEFAULTS.md)
-- [Mixed-data design](docs/MIXED_DATA.md)
-- [Performance plan](docs/PERFORMANCE.md)
-- [Validation protocol](docs/VALIDATION.md)
+- [API reference](docs/API_REFERENCE.md)
+- [Diagnostics](docs/DIAGNOSTICS.md)
+- [scikit-learn integration](docs/SCIKIT_LEARN_INTEGRATION.md)
+- [Performance](docs/PERFORMANCE.md)
+- [Validation](docs/VALIDATION.md)
+- [150-variable example](docs/EXAMPLE_150_VARIABLES.md)
+- [Roadmap](docs/ROADMAP.md)
 - [Research register](docs/research/README.md)
-- [Changelog](CHANGELOG.md)
+- [Source links](docs/research/SOURCES.md)
+- [Resumen en español](docs/README_ES.md)
+
+## Important boundaries
+
+- targets must currently be one-dimensional;
+- internal target-encoding folds are not group-aware or time-aware;
+- output is dense;
+- sample weights and partial fit are not supported;
+- numeric identifiers are not automatically screened;
+- alpha diagnostic schemas and automatic thresholds can change before 1.0;
+- historical benchmark records do not establish universal acceleration claims.
 
 ## License
 
