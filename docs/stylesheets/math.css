@@ -1,0 +1,19 @@
+.md-typeset .arithmatex {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.md-typeset div.arithmatex {
+  margin: 1rem 0;
+  padding: 0.25rem 0;
+}
+
+.md-typeset .arithmatex mjx-container[display="true"] {
+  min-width: max-content;
+  margin: 0.75rem auto !important;
+}
+
+.md-typeset .arithmatex mjx-container:not([display="true"]) {
+  margin: 0 0.1em;
+}

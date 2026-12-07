@@ -34,6 +34,7 @@ nav:
       - API reference: API_REFERENCE.md
       - Diagnostics: DIAGNOSTICS.md
       - Edge cases: EDGE_CASES.md
+      - Mathematical rendering: MATH_RENDERING.md
       - Glossary: GLOSSARY.md
       - FAQ: FAQ.md
   - Integration:
@@ -58,9 +59,13 @@ markdown_extensions:
       permalink: true
   - pymdownx.arithmatex:
       generic: true
+      smart_dollar: true
   - pymdownx.details
   - pymdownx.superfences:
       custom_fences:
+        - name: math
+          class: arithmatex
+          format: !!python/object/apply:pymdownx.arithmatex.arithmatex_fenced_format {kwds: {mode: generic}}
         - name: mermaid
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
@@ -73,3 +78,6 @@ plugins:
 extra_javascript:
   - javascripts/mathjax.js
   - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js
+
+extra_css:
+  - stylesheets/math.css
