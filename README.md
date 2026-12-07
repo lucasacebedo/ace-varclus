@@ -111,7 +111,7 @@ selector.feature_diagnostics()
 
 ## Documentation
 
-- [Documentation index](docs/README.md)
+- [Documentation index](docs/DOCUMENTATION_INDEX.md)
 - [Getting started](docs/GETTING_STARTED.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Implementation status](docs/IMPLEMENTATION_STATUS.md)

@@ -15,7 +15,7 @@ theme:
 
 nav:
   - Home: index.md
-  - Documentation index: README.md
+  - Documentation index: DOCUMENTATION_INDEX.md
   - Getting started: GETTING_STARTED.md
   - Concepts:
       - Architecture: ARCHITECTURE.md
