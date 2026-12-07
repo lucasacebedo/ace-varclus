@@ -144,3 +144,8 @@ The current reference implementation recomputes eigensystems rather than applyin
 ## Relationship to predictive selection
 
 Clustering itself uses only the encoded-feature correlation structure. The target influences the representation through cross-fitted encoding and influences representative ranking through out-of-fold predictive quality. The final score is therefore supervised without directly inserting the target into the eigensolver objective.
+
+
+## Performance semantics
+
+`fast` and `balanced` use the same vectorized reassignment equations, with different iteration budgets (4 and 10 rounds respectively). Move-by-move objective verification is reserved for `exact`, which is intended for small reference studies rather than interactive experimentation.

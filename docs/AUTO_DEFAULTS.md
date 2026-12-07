@@ -20,13 +20,13 @@ Automatic behavior is conservative. It removes only clearly unusable variables o
 | Missing values | Explicit supervised bin/level or robust target-free treatment. |
 | Rare categories | Absolute/relative pooling with a 256-category default cap. |
 | Screening | All-missing, constant, and categorical identifier-like variables. |
-| Clustering quality | `balanced` through 256 active variables, then `fast`. |
+| Clustering quality | `fast` for 25k+ rows or >128 active variables; otherwise `balanced`. |
 | Split threshold | Second eigenvalue threshold of 1.0. |
 | Predictive weight | Zero without safe supervision; otherwise 0.35 to 0.65 from signal strength. |
 | Representatives | One, or two for materially multidimensional clusters. |
 | Output | Selected encoded columns. |
 | Random seed | 42. |
-| Parallelism | `n_jobs=None`; explicit opt-in recommended for full-machine parallelism. |
+| Parallelism | `n_jobs=None` auto-resolves to all CPU workers for large fits and one worker for small fits. |
 
 ## Optimization budget
 

@@ -70,7 +70,7 @@ The suite verifies:
 - a two-dimensional unsplit cluster can retain two representatives;
 - degenerate targets imply zero predictive weight;
 - `screening="none"` keeps all features active;
-- `quality="auto"` switches at 256/257 active variables.
+- `quality="auto"` switches to `fast` at 25k+ rows or >128 active variables.
 
 ## Mathematical invariants to test
 

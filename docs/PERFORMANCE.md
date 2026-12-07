@@ -144,7 +144,7 @@ A dense symmetric eigendecomposition of an $m\times m$ cluster matrix is nominal
 O(m^3).
 ```
 
-The hierarchy still solves many changing cluster submatrices, but 0.4.0a2 now caches repeated leading/top-two eigenpairs and avoids full-spectrum work. Eigenpairs are used to:
+The hierarchy still solves changing cluster submatrices, but 0.4.0a3 caches repeated leading/top-two eigenpairs, avoids full-spectrum work, and uses vectorized reassignment. Eigenpairs are used to:
 
 - find the largest second eigenvalue;
 - generate splits;
@@ -161,7 +161,7 @@ A local move recomputes leading eigenpairs for two candidate clusters. `balanced
 Expected ordering:
 
 ```text
-fast < balanced << exact
+fast < balanced <<< exact
 ```
 
 but exact ratios depend strongly on cluster sizes and convergence.
@@ -266,7 +266,7 @@ Highest-priority kernels:
 
 Expected benefits come from lower Python overhead, predictable memory layout, SIMD, thread control, and fewer temporary allocations.
 
-### Phase 3: algorithmic eigensolver improvements — started in 0.4.0a2
+### Phase 3: algorithmic eigensolver improvements — expanded in 0.4.0a3
 
 - compute only the first two eigenpairs — **implemented with LAPACK EVR subset solves**;
 - cache repeated leading/top-two eigenpairs during hierarchy and local search — **implemented with a bounded spectral workspace**;
