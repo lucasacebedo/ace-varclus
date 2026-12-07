@@ -77,3 +77,22 @@ def test_strict_gpu_mode_fails_when_no_hardware_adapter():
     X = _matrix(rows=100, cols=6)
     with pytest.raises(RuntimeError, match="No usable GPU"):
         cluster_variables(X, quality="fast", backend="gpu")
+
+
+def test_gpu_correlation_matches_reference_when_hardware_available():
+    info = gpu_info()
+    if not info["available"]:
+        pytest.skip(f"No hardware GPU adapter in this runner: {info['reason']}")
+
+    X = _matrix(rows=400, cols=10)
+    python_model = cluster_variables(X, quality="fast", backend="python")
+    gpu_model = cluster_variables(X, quality="fast", backend="gpu")
+
+    assert gpu_model.backend == "gpu"
+    assert gpu_model.device is not None
+    np.testing.assert_allclose(
+        gpu_model.correlation,
+        python_model.correlation,
+        rtol=2e-4,
+        atol=2e-4,
+    )
