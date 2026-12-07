@@ -2,6 +2,8 @@
 
 ## Development environment
 
+The library itself supports Python 3.10+. The documentation toolchain requires Python 3.11+ because the current supported Material for MkDocs release no longer supports Python 3.10.
+
 ```bash
 git clone https://github.com/lucasacebedo/ace-varclus.git
 cd ace-varclus
@@ -18,26 +20,39 @@ source .venv/bin/activate
 .venv\Scripts\Activate.ps1
 ```
 
-Install:
+Install the development dependencies:
 
 ```bash
 python -m pip install -U pip
-python -m pip install -e ".[dev,docs]"
+python -m pip install -e ".[dev]"
+```
+
+To build the documentation, use Python 3.11 or newer and install:
+
+```bash
+python -m pip install -e ".[docs]"
 ```
 
 ## Required checks
 
+For Python changes:
+
 ```bash
 pytest -q
 python -m compileall -q src tests examples
-mkdocs build --strict
-```
-
-Run Ruff when changing Python source:
-
-```bash
 ruff check src tests examples
 ```
+
+For documentation changes:
+
+```bash
+python scripts/normalize_math.py --check
+python scripts/check_docs_links.py
+mkdocs build --strict
+python scripts/check_rendered_math.py site --docs-dir docs
+```
+
+The documentation checks are intentionally stricter than a successful Markdown build. They verify local links, mathematical source conventions, one-to-one display-equation rendering, and the pinned MathJax runtime.
 
 ## Numerical changes
 
@@ -83,4 +98,7 @@ Performance claims require:
 - use original-feature, encoded-column, and clustering-representation terminology consistently;
 - keep formulas synchronized with code;
 - label synthetic examples as illustrative;
-- do not convert historical benchmark results into universal claims.
+- do not convert historical benchmark results into universal claims;
+- write display equations with fenced `math` blocks;
+- escape underscores in code-style identifiers used inside TeX, e.g. `\mathrm{max\_categories}`;
+- do not use raw `$$ ... $$` or standalone `\[ ... \]` display delimiters outside literal examples.

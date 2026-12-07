@@ -2,13 +2,14 @@
 
 ## Validation layers
 
-The project validates behavior at five levels:
+The project validates behavior at six levels:
 
 1. preprocessing invariants;
 2. clustering invariants;
 3. selector and diagnostic contracts;
 4. scikit-learn integration;
-5. performance and future native parity.
+5. documentation/rendering integrity;
+6. performance and future native parity.
 
 ## Current automated matrix
 
@@ -20,7 +21,16 @@ GitHub Actions runs on:
 
 Each job installs the package with development dependencies, runs `pytest -q`, and compiles source, tests, and examples with `compileall`.
 
-A separate documentation workflow builds MkDocs in strict mode.
+A separate documentation workflow runs on Python 3.13 and validates:
+
+```bash
+python scripts/normalize_math.py --check
+python scripts/check_docs_links.py
+mkdocs build --strict
+python scripts/check_rendered_math.py site --docs-dir docs
+```
+
+The documentation workflow uses read-only repository permissions, pip caching, concurrency cancellation for superseded runs, and a bounded timeout.
 
 ## Current preprocessing tests
 
@@ -101,6 +111,21 @@ The suite verifies:
 - output is non-empty when input has at least one feature;
 - screened features are never selected except a `fallback`;
 - predictive weight is zero in target-free mode.
+
+## Documentation invariants
+
+The generated documentation must satisfy all of the following:
+
+- every repository-local Markdown link resolves to an existing path;
+- display equations use fenced `math` blocks outside literal examples;
+- the number of source display equations equals the number of generated Arithmatex display containers;
+- no `math` fence is emitted as syntax-highlighted source code;
+- the representative categorical-cap equation is emitted inside an Arithmatex container;
+- MathJax configuration and responsive math CSS are linked;
+- the MathJax runtime version matches the version pinned in the validation script;
+- `mkdocs build --strict` emits no warnings promoted to errors.
+
+This catches the failure mode where TeX source such as `M_{\mathrm{explicit}}` is shown literally in a grey code box instead of being typeset.
 
 ## Property-based testing roadmap
 
@@ -190,7 +215,3 @@ Store raw JSON rather than only summarized charts. A release should fail a perfo
 - selected output width.
 
 Recommended gate: no more than 15% median regression on fixed reference shapes unless accompanied by an intentional quality/memory improvement.
-
-## Documentation validation
-
-`mkdocs build --strict` checks navigation and Markdown build integrity. Code snippets that are intended to be executable should gradually migrate into tested example scripts to prevent documentation drift.

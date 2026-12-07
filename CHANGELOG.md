@@ -10,6 +10,11 @@
 - Added an explicit implemented-versus-roadmap capability boundary.
 - Expanded the research register and BibTeX references.
 - Added strict documentation CI.
+- Standardized every display equation on GitHub-compatible fenced `math` blocks.
+- Pinned the MathJax 3.2.2 runtime and constrained the documentation dependency majors for reproducible builds.
+- Raised the documentation stack to Material for MkDocs 9.8.2+ and PyMdown Extensions 11.0.1+.
+- Added repository-wide mathematical-source normalization, local-link validation, and exact source-to-rendered equation parity checks.
+- Added responsive and print-safe styling for long mathematical expressions.
 
 ## 0.3.0-alpha.1 — 2026-12-07
 

@@ -1,32 +1,76 @@
 # Mathematical rendering
 
-The documentation uses a single portable convention for display equations: fenced `math` blocks.
+The repository uses one source convention for display mathematics: fenced `math` blocks.
 
 ````markdown
 ```math
 M_{\mathrm{explicit}}
-=\max\left(1,\mathrm{max\_categories}-1\right)
+=
+\max\left(1,\mathrm{max\_categories}-1\right)
 ```
 ````
 
-This syntax has two advantages:
+This is deliberate:
 
-1. GitHub renders it as mathematical notation instead of a generic code block.
-2. MkDocs passes it through the Arithmatex SuperFences formatter and MathJax renders the resulting LaTeX.
+1. GitHub renders fenced `math` blocks natively as mathematical notation.
+2. MkDocs sends the same blocks through PyMdown Arithmatex.
+3. MathJax renders the resulting TeX in the generated documentation site.
+4. The CI pipeline verifies that every source display equation produces one Arithmatex display block.
 
-Inline expressions continue to use ordinary delimiters, for example `$R^2_{\mathrm{own}}$`.
+Inline expressions continue to use ordinary inline delimiters, for example `$R^2_{\mathrm{own}}$`.
 
-## Supported notation
+## Rendering stack
 
-The renderer supports standard MathJax TeX, including:
+The documentation build is constrained to compatible major versions:
 
-- fractions, sums, products and limits;
-- matrices and aligned equations;
-- `cases`, `aligned` and `array` environments;
-- `\operatorname`, `\mathrm`, `\text` and `\mathbf`;
-- subscripts, superscripts and Greek symbols.
+- MkDocs 1.x;
+- Material for MkDocs 9.8.2 or newer within major version 9;
+- PyMdown Extensions 11.0.1 or newer within major version 11;
+- MathJax 3.2.2, pinned in `mkdocs.yml`.
 
-For identifiers that represent code parameters, prefer roman text inside mathematics:
+The MathJax runtime is pinned rather than referenced as an unversioned major so documentation rendering does not change unexpectedly between builds.
+
+## Source rules
+
+### Display equations
+
+Use:
+
+````markdown
+```math
+F_j=(1-w)S_j+wP_j
+```
+````
+
+Do not use raw display delimiters in normal documentation text:
+
+```text
+$$
+F_j=(1-w)S_j+wP_j
+$$
+```
+
+or:
+
+```text
+\[
+F_j=(1-w)S_j+wP_j
+\]
+```
+
+Literal examples such as the two blocks above are permitted because they are contained inside ordinary code fences.
+
+### Inline equations
+
+Use inline TeX when the expression belongs naturally inside a sentence:
+
+```markdown
+The selected weight is $w\in[0,1]$.
+```
+
+### Identifiers that are code parameters
+
+Code-like identifiers must be written in roman type and underscores must be escaped:
 
 ````markdown
 ```math
@@ -34,7 +78,11 @@ B_{\max}=\mathrm{max\_bins}
 ```
 ````
 
-For multi-line derivations, use an alignment environment inside the math fence:
+Prefer `\mathrm{...}` for identifiers and `\operatorname{...}` for named mathematical operators.
+
+### Multi-line derivations
+
+Use a TeX alignment environment inside a `math` fence:
 
 ````markdown
 ```math
@@ -45,20 +93,36 @@ F_j &= (1-w)S_j+wP_j.
 ```
 ````
 
+## Browser behavior
+
+MathJax is configured to process only Arithmatex containers. On Material for MkDocs page updates, the renderer:
+
+1. clears the output cache;
+2. clears previous typesetting state;
+3. resets TeX state;
+4. re-typesets the current document.
+
+Long display equations are placed in a horizontally scrollable container on narrow screens and revert to overflow-free output for printing.
+
 ## Validation
 
-Run the normalizer after editing equations:
+After editing documentation, run:
+
+```bash
+python scripts/normalize_math.py --check
+python scripts/check_docs_links.py
+mkdocs build --strict
+python scripts/check_rendered_math.py site --docs-dir docs
+```
+
+`scripts/normalize_math.py` scans all repository Markdown sources, excluding generated and virtual-environment directories. It fails if normal documentation text contains legacy display delimiters and can rewrite them with:
 
 ```bash
 python scripts/normalize_math.py --write
 ```
 
-CI performs three checks:
+`scripts/check_rendered_math.py` performs a source-to-output parity check. It counts every real fenced `math` block while ignoring literal examples nested inside larger code fences, then verifies that the generated site contains exactly the same number of display Arithmatex containers. It also checks the representative categorical-cap formula, rejects syntax-highlighted `language-math` output, and confirms that the local MathJax configuration, stylesheet, and pinned MathJax runtime are linked.
 
-```bash
-python scripts/normalize_math.py --check
-mkdocs build --strict
-python scripts/check_rendered_math.py site
-```
+`scripts/check_docs_links.py` checks all repository-local Markdown links without making network requests.
 
-The first check prevents legacy display delimiters outside literal examples. The final check inspects the generated HTML and verifies that equations are emitted as Arithmatex containers, that the representative categorical-cap formula is not inside a code block, and that the MathJax and responsive-style assets are linked.
+A documentation pull request is not considered valid unless all four commands pass.
