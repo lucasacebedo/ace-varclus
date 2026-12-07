@@ -53,7 +53,7 @@ Compilation of the GPU code is part of CI. Runtime GPU correctness/performance m
 
 ## Implemented but still Python
 
-Categorical pooling and numeric quantile binning run in Rust when the extension is installed. They matched the pandas/NumPy reference on the recorded machine and were about 2× to 3.4× faster on the shapes in `benchmarks/results/native_kernels_2026-12-07.json`. That is not a universal speedup.
+Numeric quantile binning runs in Rust when the extension is installed. Categorical ranking stays in pandas, so a frequency tie keeps the same levels as `value_counts` on that build; Rust assigns the row codes. Both matched the reference on the recorded machine. Binning was about 2.8× to 3.5× faster and categorical assignment about 2.3× to 4.0× faster on the shapes in `benchmarks/results/native_kernels_2026-12-07.json`. That is not a universal speedup.
 
 The following expensive stages have not yet moved to Rust:
 

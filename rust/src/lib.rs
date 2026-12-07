@@ -73,20 +73,14 @@ fn numeric_bin_codes<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (values, limits, missing_token, rare_token, normalized))]
-fn categorical_codes<'py>(
+#[pyo3(signature = (values, categories, rare_token))]
+fn assign_categorical_codes<'py>(
     py: Python<'py>,
     values: PyReadonlyArray1<'py, Py<PyAny>>,
-    limits: (usize, f64, usize),
-    missing_token: &str,
+    categories: Vec<String>,
     rare_token: &str,
-    normalized: bool,
-) -> PyResult<(
-    Bound<'py, PyArray1<i32>>,
-    Bound<'py, pyo3::types::PyDict>,
-    usize,
-)> {
-    categorical::categorical_codes(py, values, limits, missing_token, rare_token, normalized)
+) -> PyResult<Bound<'py, PyArray1<i32>>> {
+    categorical::assign_codes(py, values, categories, rare_token)
 }
 
 #[pyfunction]
@@ -117,7 +111,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(gpu_info, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_cpu, module)?)?;
     module.add_function(wrap_pyfunction!(numeric_bin_codes, module)?)?;
-    module.add_function(wrap_pyfunction!(categorical_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(assign_categorical_codes, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_gpu, module)?)?;
     Ok(())
 }

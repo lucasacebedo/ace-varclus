@@ -42,7 +42,7 @@ When the native extension is installed, quantile edges and right-sided bin assig
 
 ## 3. Categorical factorization
 
-The installed native extension pools levels in Rust and must reproduce the pandas frequency order, including first-seen ties. On the recorded machine that was about 3.4× faster for 200,000 rows and 8 levels, and about 2.1× for 4,000 levels. Without the extension, pandas string conversion, `value_counts`, and mapping are approximately
+Frequency ties stay with pandas `value_counts` and `sort_values`, because that order changes across pandas builds. When the native extension is installed it only assigns row codes from the finished mapping. On the recorded machine that was about 4.0× faster for 200,000 rows and 8 levels, and about 2.3× for 4,000 levels. Without the extension, pandas string conversion, `value_counts`, and mapping are approximately
 
 ```math
 O(n)

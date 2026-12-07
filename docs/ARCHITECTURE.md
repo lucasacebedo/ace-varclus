@@ -145,7 +145,7 @@ Each original feature has a `_FeatureState` containing:
 Version 0.4.0a1 uses a hybrid runtime:
 
 - pandas/scikit-learn/NumPy/Joblib for mixed-data preprocessing and estimator contracts;
-- a PyO3 extension for categorical pooling, numeric quantile binning, and correlation;
+- a PyO3 extension for categorical row codes, numeric quantile binning, and correlation;
 - Rust pair-dots for tiny correlation matrices and NumPy BLAS above the measured crossover;
 - a wgpu/WGSL float32 correlation path for sufficiently large workloads;
 - NumPy correlation as the correctness reference and the automatic Gram product once BLAS is faster;

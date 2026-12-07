@@ -47,16 +47,17 @@ def prefer_rust_gram(rows: int, cols: int) -> bool:
     return rows <= _RUST_GRAM_MAX_ROWS and cols <= _RUST_GRAM_MAX_COLUMNS
 
 
-def categorical_codes_reference(
-    series: pd.Series,
+def _categorical_mapping(
+    normalized: pd.Series,
     *,
     min_category_count: int,
     rare_category_fraction: float,
     max_categories: int,
-) -> tuple[np.ndarray, dict[str, int], int]:
-    normalized = series.astype("string").fillna(_MISSING)
+    n_rows: int,
+) -> dict[str, int]:
+    """Keep the pandas ranking, including its platform-specific frequency ties."""
     counts = normalized.value_counts(dropna=False)
-    minimum = max(min_category_count, int(ceil(rare_category_fraction * len(series))))
+    minimum = max(min_category_count, int(ceil(rare_category_fraction * n_rows)))
     keep = [value for value, count in counts.items() if count >= minimum or value == _MISSING]
     max_explicit = max(1, max_categories - 1)
     if len(keep) > max_explicit:
@@ -68,7 +69,24 @@ def categorical_codes_reference(
     categories = list(dict.fromkeys(keep))
     if has_rare:
         categories.append(_RARE)
-    mapping = {str(value): idx for idx, value in enumerate(categories)}
+    return {str(value): idx for idx, value in enumerate(categories)}
+
+
+def categorical_codes_reference(
+    series: pd.Series,
+    *,
+    min_category_count: int,
+    rare_category_fraction: float,
+    max_categories: int,
+) -> tuple[np.ndarray, dict[str, int], int]:
+    normalized = series.astype("string").fillna(_MISSING)
+    mapping = _categorical_mapping(
+        normalized,
+        min_category_count=min_category_count,
+        rare_category_fraction=rare_category_fraction,
+        max_categories=max_categories,
+        n_rows=len(series),
+    )
     rare_code = mapping.get(_RARE, -1)
     mapped = normalized.map(mapping)
     if rare_code < 0 and mapped.isna().any():
@@ -83,10 +101,6 @@ def _normalized_object_array(series: pd.Series) -> np.ndarray:
     return np.ascontiguousarray(values, dtype=object)
 
 
-def _call_categorical_codes(array: np.ndarray, limits: tuple[int, float, int], normalized: bool):
-    return _native.categorical_codes(array, limits, _MISSING, _RARE, bool(normalized))
-
-
 def categorical_codes_rust(
     series: pd.Series,
     *,
@@ -94,29 +108,27 @@ def categorical_codes_rust(
     rare_category_fraction: float,
     max_categories: int,
 ) -> tuple[np.ndarray, dict[str, int], int]:
+    """Rank with pandas, then assign codes in Rust.
+
+    ``value_counts`` plus ``sort_values`` decides tied frequencies, and that
+    order changes with the pandas build. Counting the levels again in Rust
+    kept a different slice of a tie, so the native kernel only walks the rows.
+    """
     if _native is None:
         raise RuntimeError("native extension is not installed")
     if not isinstance(series, pd.Series):
         series = pd.Series(series)
-    raw = series.to_numpy(copy=False)
-    normalized = getattr(raw, "dtype", None) != np.dtype(object)
-    if normalized:
-        array = _normalized_object_array(series)
-    else:
-        array = np.ascontiguousarray(raw, dtype=object)
-    limits = (int(min_category_count), float(rare_category_fraction), int(max_categories))
-    try:
-        codes, mapping, n_bins = _call_categorical_codes(array, limits, normalized)
-    except Exception:
-        if normalized:
-            raise
-        array = _normalized_object_array(series)
-        codes, mapping, n_bins = _call_categorical_codes(array, limits, True)
-    return (
-        np.asarray(codes, dtype=np.int32),
-        {str(key): int(value) for key, value in dict(mapping).items()},
-        int(n_bins),
+    normalized = series.astype("string").fillna(_MISSING)
+    mapping = _categorical_mapping(
+        normalized,
+        min_category_count=min_category_count,
+        rare_category_fraction=rare_category_fraction,
+        max_categories=max_categories,
+        n_rows=len(series),
     )
+    array = np.ascontiguousarray(normalized.to_numpy(dtype=object, copy=False), dtype=object)
+    codes = _native.assign_categorical_codes(array, list(mapping), _RARE)
+    return np.asarray(codes, dtype=np.int32), mapping, len(mapping)
 
 
 def categorical_codes(

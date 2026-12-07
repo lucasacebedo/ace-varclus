@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Moved categorical pooling and numeric quantile binning to the Rust extension when it is installed. On the measurement machine both matched the pandas/NumPy reference. Categorical coding was about 3.4× faster at 200,000 rows and 8 levels, and about 2.1× at 4,000 levels. Numeric binning was about 2.8× faster at 200,000 rows and about 3.5× at 500,000 rows.
+- Moved numeric quantile binning, and the row assignment of categorical codes, to the Rust extension when it is installed. Categorical frequency ties stay with pandas `value_counts` and `sort_values`, which are not stable across builds. On the measurement machine both matched the pandas/NumPy reference. Categorical coding was about 4.0× faster at 200,000 rows and 8 levels, and about 2.3× at 4,000 levels. Numeric binning was about 2.8× faster at 200,000 rows and about 3.5× at 500,000 rows.
 - Kept NumPy's BLAS Gram product for automatic correlation above 3,000 rows or 16 columns. Rust pair-dots were faster only on the tiny side of that cutoff and remain available with `backend="rust"`. A matrix-multiply Gram was slower than OpenBLAS on every recorded shape, so it is not used.
 - Recorded the comparison in `benchmarks/results/native_kernels_2026-12-07.json`. The ratios are for that machine. They are not a universal speedup.
 

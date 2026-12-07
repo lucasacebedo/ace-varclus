@@ -39,7 +39,7 @@ The default clustering runtime uses the measured faster CPU Gram product: Rust p
 | Clustering effort | `fast` for 25k+ rows or >128 active variables; `balanced` for smaller fits. |
 | Predictive weight | Adapted to leakage-resistant OOF signal. |
 | Representatives | One, or two when a cluster remains materially multidimensional. |
-| Native backend | Rust categorical coding and numeric binning when the extension is installed. Correlation uses Rust only while it beat NumPy BLAS. |
+| Native backend | Rust assigns categorical row codes after the pandas ranking, and bins numeric columns, when the extension is installed. Correlation uses Rust only while it beat NumPy BLAS. |
 | GPU | Automatic only above a conservative workload threshold; otherwise the faster CPU Gram. |
 
 Backend selection is normally automatic:

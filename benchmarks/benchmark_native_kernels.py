@@ -131,7 +131,9 @@ def main() -> None:
             "They are not a universal speedup. A matrixmultiply Gram was slower than "
             "NumPy BLAS on 500_000×20 (0.124s vs 0.070s), 100_000×80 (0.115s vs 0.048s) "
             "and 20_000×200 (0.056s vs 0.018s), so it is not shipped. Automatic "
-            "correlation uses Rust only at or below 3,000 rows and 16 columns."
+            "correlation uses Rust only at or below 3,000 rows and 16 columns. "
+            "Categorical frequency ties stay with pandas value_counts and sort_values; "
+            "Rust only assigns the row codes from that mapping."
         ),
         "categorical": [
             categorical_case(200_000, 8, 1, args.repeats),
