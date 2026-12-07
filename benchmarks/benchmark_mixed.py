@@ -37,21 +37,22 @@ def make_data(rows: int, numeric: int, categorical: int, seed: int):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rows", type=int, default=100_000)
-    parser.add_argument("--numeric", type=int, default=12)
-    parser.add_argument("--categorical", type=int, default=8)
-    parser.add_argument("--n-jobs", type=int, default=-1)
+    parser.add_argument("--numeric", type=int, default=120)
+    parser.add_argument("--categorical", type=int, default=30)
+    parser.add_argument("--n-jobs", type=int, default=None)
+    parser.add_argument("--optimization", choices=["auto", "fast", "balanced", "thorough"], default="auto")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
     X, y = make_data(args.rows, args.numeric, args.categorical, args.seed)
 
-    encoder = MixedDataEncoder(optimization="fast", n_jobs=args.n_jobs, random_state=args.seed)
+    encoder = MixedDataEncoder(optimization=args.optimization, n_jobs=args.n_jobs, random_state=args.seed)
     start = time.perf_counter()
     encoded = encoder.fit_transform(X, y)
     preprocessing_seconds = time.perf_counter() - start
 
-    selector = VarClusACE(optimization="fast", n_jobs=args.n_jobs, random_state=args.seed)
+    selector = VarClusACE(optimization=args.optimization, n_jobs=args.n_jobs, random_state=args.seed)
     start = time.perf_counter()
     selected = selector.fit_transform(X, y)
     total_seconds = time.perf_counter() - start
@@ -70,7 +71,14 @@ def main():
         "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
         "python": platform.python_version(),
         "platform": platform.platform(),
-        "n_jobs": args.n_jobs,
+        "requested_n_jobs": args.n_jobs,
+        "resolved_n_jobs": encoder.n_jobs_,
+        "optimization_requested": args.optimization,
+        "optimization_resolved": encoder.optimization_,
+        "quality_resolved": selector.quality_,
+        "clustering_sample_rows": selector.clustering_sample_rows_,
+        "backend": selector.backend_,
+        "timings_seconds": selector.timings_,
         "selected_features": selector.selected_features_.tolist(),
     }
     print(json.dumps(result, indent=2))

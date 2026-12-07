@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+import time
 
 import numpy as np
 import pandas as pd
@@ -52,7 +53,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         max_categories: int = 256,
         min_category_count: int = 2,
         rare_category_fraction: float = 0.005,
-        tuning_sample_size: int = 250_000,
+        tuning_sample_size: int = 50_000,
+        clustering_sample_size: int | str | None = "auto",
         positive_label: Any | None = None,
         woe_clip: float = 8.0,
         n_jobs: int | None = None,
@@ -79,6 +81,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.min_category_count = min_category_count
         self.rare_category_fraction = rare_category_fraction
         self.tuning_sample_size = tuning_sample_size
+        self.clustering_sample_size = clustering_sample_size
         self.positive_label = positive_label
         self.woe_clip = woe_clip
         self.n_jobs = n_jobs
@@ -118,8 +121,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         return self.feature_diagnostics_.copy()
 
     def _fit_internal(self, X: Any, y: Any | None, *, return_training_output: bool) -> Any:
+        total_started = time.perf_counter()
         self._validate_params()
         validate_data(self, X, reset=True, skip_check_array=True)
+        preprocessing_started = time.perf_counter()
         self.preprocessor_ = MixedDataEncoder(
             encoding=self.encoding,
             max_bins=self.max_bins,
@@ -140,15 +145,24 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             random_state=self.random_state,
         )
         encoded = self.preprocessor_.fit_transform(X, y)
+        preprocessing_seconds = time.perf_counter() - preprocessing_started
+        self.n_samples_fit_ = int(encoded.shape[0])
         self.n_features_in_ = self.preprocessor_.n_features_in_
         self.feature_names_in_ = self.preprocessor_.feature_names_in_.copy()
-        self.input_profile_ = self._profile_input(X)
 
+        profiling_started = time.perf_counter()
+        self.input_profile_ = self._profile_input(X)
+        profiling_seconds = time.perf_counter() - profiling_started
+
+        collapse_started = time.perf_counter()
         representative_matrix = self._collapse_groups(
             encoded,
             self.preprocessor_.feature_groups_,
             self.n_features_in_,
         )
+        collapse_seconds = time.perf_counter() - collapse_started
+
+        screening_started = time.perf_counter()
         self.feature_status_ = self._screen_features(representative_matrix)
         self.active_feature_indices_ = np.flatnonzero(
             np.isin(self.feature_status_, ["active", "fallback"])
@@ -158,15 +172,22 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             ~np.isin(self.feature_status_, ["active", "fallback"])
         ).astype(np.int64)
         self.dropped_features_ = self.feature_names_in_[self.dropped_feature_indices_]
+        screening_seconds = time.perf_counter() - screening_started
 
-        self.quality_ = self._resolve_quality(len(self.active_feature_indices_))
+        self.quality_ = self._resolve_quality(
+            len(self.active_feature_indices_),
+            self.n_samples_fit_,
+        )
+        active_matrix = representative_matrix[:, self.active_feature_indices_]
+        clustering_matrix = self._clustering_view(active_matrix)
         threshold = (
             1.0
             if self.max_second_eigenvalue == "auto"
             else float(self.max_second_eigenvalue)
         )
+        clustering_started = time.perf_counter()
         local_model = cluster_variables(
-            representative_matrix[:, self.active_feature_indices_],
+            clustering_matrix,
             max_second_eigenvalue=threshold,
             max_clusters=self.max_clusters,
             quality=self.quality_,
@@ -182,12 +203,30 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.backend_reason_ = self.cluster_model_.backend_reason
         self.native_available_ = native_available()
         self.gpu_used_ = self.backend_ == "gpu"
-        self._select_representatives(y)
+        clustering_seconds = time.perf_counter() - clustering_started
 
+        selection_started = time.perf_counter()
+        self._select_representatives(y)
+        selection_seconds = time.perf_counter() - selection_started
+
+        output_started = time.perf_counter()
         if self.output == "original":
             output = self._select_original(X)
         else:
             output = encoded[:, self.selected_encoded_indices_]
+        output_seconds = time.perf_counter() - output_started
+        total_seconds = time.perf_counter() - total_started
+        self.timings_ = {
+            "preprocessing": float(preprocessing_seconds),
+            "input_profiling": float(profiling_seconds),
+            "group_collapse": float(collapse_seconds),
+            "screening": float(screening_seconds),
+            "clustering": float(clustering_seconds),
+            "selection_and_diagnostics": float(selection_seconds),
+            "output_slice": float(output_seconds),
+            "total_fit": float(total_seconds),
+        }
+        self.diagnostics_["timings_seconds"] = self.timings_.copy()
         if return_training_output:
             return output
         return self
@@ -213,7 +252,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
                 )
                 missing = ~np.isfinite(values)
                 observed = values[~missing]
-                n_unique = int(np.unique(observed).size) if observed.size else 0
+                n_unique = int(pd.unique(observed).size) if observed.size else 0
             else:
                 missing = series.isna().to_numpy()
                 observed = series.loc[~missing].astype("string")
@@ -249,7 +288,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             posinf=0.0,
             neginf=0.0,
         )
-        variances = np.var(np.asarray(representative_matrix, dtype=np.float64), axis=0)
+        variances = np.var(representative_matrix, axis=0, dtype=np.float64)
         supervised = self.preprocessor_.mode_ != "unsupervised"
 
         for row in self.input_profile_.itertuples(index=False):
@@ -452,6 +491,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "encoding": self.preprocessor_.mode_,
             "optimization": self.preprocessor_.optimization_,
             "quality": self.quality_,
+            "preprocessing_n_jobs": int(self.preprocessor_.n_jobs_),
+            "clustering_sample_rows": int(self.clustering_sample_rows_),
             "backend": self.backend_,
             "screening": self.screening,
             "max_second_eigenvalue": threshold,
@@ -471,6 +512,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "target_type": self.preprocessor_.target_type_,
             "encoding_mode": self.preprocessor_.mode_,
             "quality": self.quality_,
+            "preprocessing_n_jobs": int(self.preprocessor_.n_jobs_),
+            "clustering_sample_rows": int(self.clustering_sample_rows_),
+            "clustering_sample_fraction": float(
+                self.clustering_sample_rows_ / max(self.n_samples_fit_, 1)
+            ),
             "backend": self.backend_,
             "device": self.device_,
             "backend_reason": self.backend_reason_,
@@ -498,10 +544,32 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         ranks = np.where(quality > 0.0, ranks, 0.0)
         return ranks, ranks * signal_strength, signal_strength
 
-    def _resolve_quality(self, n_features: int) -> str:
+    def _resolve_quality(self, n_features: int, n_samples: int | None = None) -> str:
         if self.quality != "auto":
             return self.quality
-        return "balanced" if n_features <= 256 else "fast"
+        if n_features > 128 or (n_samples is not None and n_samples >= 25_000):
+            return "fast"
+        return "balanced"
+
+    def _resolve_clustering_sample_size(self, n_rows: int, n_features: int) -> int:
+        if self.clustering_sample_size is None:
+            return n_rows
+        if self.clustering_sample_size != "auto":
+            return min(n_rows, max(2, int(self.clustering_sample_size)))
+        if n_rows <= 20_000:
+            return n_rows
+        target = int(150_000_000 / max(n_features * n_features, 1))
+        return min(n_rows, max(5_000, min(25_000, target)))
+
+    def _clustering_view(self, matrix: np.ndarray) -> np.ndarray:
+        n_rows, n_features = matrix.shape
+        sample_size = self._resolve_clustering_sample_size(n_rows, n_features)
+        self.clustering_sample_rows_ = int(sample_size)
+        if sample_size >= n_rows:
+            return matrix
+        rng = np.random.default_rng(self.random_state)
+        indices = np.sort(rng.choice(n_rows, size=sample_size, replace=False))
+        return matrix[indices]
 
     def _resolve_representatives_for_cluster(
         self,
@@ -533,24 +601,26 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         columns: list[np.ndarray] = []
         for group_id in range(n_groups):
             idx = np.flatnonzero(groups == group_id)
-            block = np.asarray(encoded[:, idx], dtype=np.float64)
+            block = np.asarray(encoded[:, idx])
             if block.shape[1] == 1:
                 columns.append(block[:, 0])
                 continue
-            centered = block - block.mean(axis=0)
-            scale = block.std(axis=0)
+            block64 = np.asarray(block, dtype=np.float64)
+            centered = block64 - block64.mean(axis=0)
+            scale = block64.std(axis=0)
             scale = np.where(scale > _EPS, scale, 1.0)
             standardized = centered / scale
             try:
-                _, _, vt = np.linalg.svd(standardized, full_matrices=False)
-                score = standardized @ vt[0]
+                covariance = standardized.T @ standardized
+                values, vectors = np.linalg.eigh(covariance)
+                score = standardized @ vectors[:, int(np.argmax(values))]
             except np.linalg.LinAlgError:
                 score = standardized.mean(axis=1)
             columns.append(score)
         return (
             np.column_stack(columns)
             if columns
-            else np.empty((encoded.shape[0], 0))
+            else np.empty((encoded.shape[0], 0), dtype=encoded.dtype)
         )
 
     def _select_original(self, X: Any) -> Any:
@@ -620,4 +690,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             if not 0.0 <= value <= 1.0:
                 raise ValueError(
                     "supervised_weight must be in [0, 1] or 'auto'."
+                )
+        if self.clustering_sample_size != "auto" and self.clustering_sample_size is not None:
+            if int(self.clustering_sample_size) < 2:
+                raise ValueError(
+                    "clustering_sample_size must be at least 2, None, or 'auto'."
                 )

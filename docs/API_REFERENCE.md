@@ -38,7 +38,7 @@ VarClusACE(
     max_categories=256,
     min_category_count=2,
     rare_category_fraction=0.005,
-    tuning_sample_size=250_000,
+    tuning_sample_size=50_000,
     positive_label=None,
     woe_clip=8.0,
     n_jobs=None,
@@ -61,7 +61,7 @@ VarClusACE(
 | `max_clusters` | positive integer or `None` | `None` | Optional upper bound on final cluster count. |
 | `representatives_per_cluster` | positive integer or `"auto"` | `"auto"` | Explicit fixed count, or adaptive one/two policy. |
 | `supervised_weight` | float in `[0,1]` or `"auto"` | `"auto"` | Weight on predictive score in final representative ranking. |
-| `quality` | string | `"auto"` | Clustering refinement: `auto`, `fast`, `balanced`, or `exact`. |
+| `quality` | string | `"auto"` | Clustering refinement: auto resolves to fast for large fits; explicit `fast`, `balanced`, and `exact` are available. |
 | `backend` | string | `"auto"` | Correlation engine: `auto`, `python`, `rust`, or strict `gpu`. |
 | `screening` | string | `"auto"` | `auto` applies conservative prefiltering; `none` keeps all features active. |
 | `output` | string | `"encoded"` | `encoded` returns selected numerical encodings; `original` returns selected raw columns. |
@@ -72,7 +72,7 @@ VarClusACE(
 | `max_categories` | integer | `256` | Maximum categorical bins including potential rare bucket. Must be at least two. |
 | `min_category_count` | integer | `2` | Absolute minimum count before rare pooling. |
 | `rare_category_fraction` | float in `[0,1)` | `0.005` | Relative minimum count before rare pooling. |
-| `tuning_sample_size` | integer | `250000` | Maximum finite sample used to estimate numerical quantile edges. |
+| `tuning_sample_size` | integer | `50000` | Maximum finite sample used to estimate numerical quantile edges. |\n| `clustering_sample_size` | integer, `"auto"`, or `None` | `"auto"` | Rows used for structural correlation. Auto bounds large O(n p^2) workloads; `None` forces all rows. |
 | `positive_label` | any hashable label or `None` | `None` | Explicit event class for binary targets. |
 | `woe_clip` | positive float | `8.0` | Symmetric cap on WOE values. |
 | `n_jobs` | integer or `None` | `None` | Joblib per-feature parallelism. `-1` requests all available CPUs. |
@@ -176,7 +176,7 @@ MixedDataEncoder(
     smoothing="auto",
     cv=5,
     optimization="auto",
-    tuning_sample_size=250000,
+    tuning_sample_size=50000,
     categorical_features=None,
     numerical_features=None,
     integer_as_categorical="auto",

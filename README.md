@@ -36,7 +36,7 @@ The default clustering runtime is now native when the wheel/source build contain
 | Rare levels | Absolute/relative pooling with an automatic cap. |
 | Constants/all-missing | Screened before clustering. |
 | Categorical IDs without OOF signal | Screened before clustering. |
-| Clustering effort | `balanced` through 256 active variables, then `fast`. |
+| Clustering effort | `fast` for 25k+ rows or >128 active variables; `balanced` for smaller fits. |
 | Predictive weight | Adapted to leakage-resistant OOF signal. |
 | Representatives | One, or two when a cluster remains materially multidimensional. |
 | Native backend | Rust CPU by default when the native extension is installed. |
@@ -53,7 +53,7 @@ print(selector.device_)               # GPU device when used
 print(selector.backend_reason_)       # planner decision/fallback reason
 ```
 
-For reproducibility or validation, force a backend with `backend="python"`, `backend="rust"`, or strict `backend="gpu"`. Strict GPU mode raises instead of silently falling back.
+For reproducibility or validation, force a preferred backend with `backend="python"`, `backend="rust"`, or `backend="gpu"`. GPU preference always falls back to CPU if acceleration is unavailable or fails.
 
 For a binary risk target whose event is not the largest sorted label:
 

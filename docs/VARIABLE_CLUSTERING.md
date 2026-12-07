@@ -148,3 +148,7 @@ Clustering itself uses only the encoded-feature correlation structure. The targe
 ## PROC VARCLUS
 
 This core is not SAS PROC VARCLUS. There is no centroid component, no covariance path, no `PROPORTION` stopping rule, and no observation scoring. `_safe_correlation` divides by $n$. `variance_proportion` is $\lambda_1$ divided by cluster size; it does not decide a split. The current Python output is frozen by `tests/fixtures/cluster_variables_parity.json`. The comparison, including the SAS `MAXEIGEN` / `PROPORTION` rule that this engine does not implement, is [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+
+## Performance semantics
+
+`fast` and `balanced` use the same vectorized reassignment equations, with different iteration budgets (4 and 10 rounds respectively). Move-by-move objective verification is reserved for `exact`, which is intended for small reference studies rather than interactive experimentation.

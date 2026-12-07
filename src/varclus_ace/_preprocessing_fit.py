@@ -37,6 +37,7 @@ class _FitMixin:
         feature_kinds = self._infer_feature_kinds(frame)
         self.feature_kinds_ = feature_kinds
         self.optimization_ = self._resolve_optimization(len(frame), frame.shape[1])
+        self.n_jobs_ = self._resolve_n_jobs(len(frame), frame.shape[1])
         tasks = [
             delayed(self._fit_feature)(
                 frame[name],
@@ -49,7 +50,7 @@ class _FitMixin:
             )
             for name in frame.columns
         ]
-        results = Parallel(n_jobs=self.n_jobs, prefer="threads")(tasks)
+        results = Parallel(n_jobs=self.n_jobs_, prefer="threads")(tasks)
         self.feature_states_ = [item[0] for item in results]
         self.feature_names_out_ = np.asarray(
             [name for state in self.feature_states_ for name in state.output_names],
@@ -68,6 +69,7 @@ class _FitMixin:
             "requested_mode": self.requested_mode_,
             "fallback_reason": self.fallback_reason_,
             "optimization": self.optimization_,
+            "n_jobs": self.n_jobs_,
             "cv": self.n_folds_,
             "features": {
                 state.name: {
@@ -82,7 +84,14 @@ class _FitMixin:
         blocks = [item[1] for item in results]
         if not blocks:
             return np.empty((len(frame), 0), dtype=self.output_dtype_)
-        return np.column_stack(blocks).astype(self.output_dtype_, copy=False)
+        width = sum(block.shape[1] for block in blocks)
+        output = np.empty((len(frame), width), dtype=self.output_dtype_)
+        offset = 0
+        for block in blocks:
+            block_width = block.shape[1]
+            output[:, offset : offset + block_width] = block
+            offset += block_width
+        return output
 
     def _fallback_if_cross_fitting_is_not_viable(
         self,

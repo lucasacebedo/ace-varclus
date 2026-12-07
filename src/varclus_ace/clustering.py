@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from scipy.linalg import eigh as scipy_eigh
 
 from ._backend import correlation_matrix
 
@@ -22,6 +23,70 @@ class ClusterModel:
     backend: str = "python"
     device: str | None = None
     backend_reason: str | None = None
+
+
+class _SpectralWorkspace:
+    """Bounded cache for repeated leading-eigenpair work during refinement."""
+
+    def __init__(self, corr: np.ndarray, *, max_entries: int = 1024) -> None:
+        self.corr = corr
+        self.max_entries = max_entries
+        self._leading_cache: dict[tuple[int, ...], tuple[np.ndarray, float]] = {}
+        self._top_two_cache: dict[tuple[int, ...], tuple[np.ndarray, np.ndarray]] = {}
+
+    def _trim(self) -> None:
+        if len(self._leading_cache) + len(self._top_two_cache) >= self.max_entries:
+            self._leading_cache.clear()
+            self._top_two_cache.clear()
+
+    def leading(self, cluster: list[int]) -> tuple[np.ndarray, float]:
+        if len(cluster) == 1:
+            return np.asarray([1.0]), 1.0
+        key = tuple(cluster)
+        cached = self._leading_cache.get(key)
+        if cached is not None:
+            return cached
+        top_two = self._top_two_cache.get(key)
+        if top_two is not None:
+            vals, vecs = top_two
+            result = (vecs[:, 0], float(vals[0]))
+            self._leading_cache[key] = result
+            return result
+        sub = self.corr[np.ix_(cluster, cluster)]
+        n = sub.shape[0]
+        vals, vecs = scipy_eigh(
+            sub,
+            subset_by_index=[n - 1, n - 1],
+            driver="evr",
+            check_finite=False,
+        )
+        result = (vecs[:, 0], float(vals[0]))
+        self._trim()
+        self._leading_cache[key] = result
+        return result
+
+    def top_two(self, cluster: list[int]) -> tuple[np.ndarray, np.ndarray]:
+        if len(cluster) == 1:
+            return np.asarray([1.0, 0.0]), np.asarray([[1.0, 0.0]])
+        key = tuple(cluster)
+        cached = self._top_two_cache.get(key)
+        if cached is not None:
+            return cached
+        sub = self.corr[np.ix_(cluster, cluster)]
+        n = sub.shape[0]
+        vals, vecs = scipy_eigh(
+            sub,
+            subset_by_index=[n - 2, n - 1],
+            driver="evr",
+            check_finite=False,
+        )
+        vals = vals[::-1].copy()
+        vecs = vecs[:, ::-1].copy()
+        result = (vals, vecs)
+        self._trim()
+        self._top_two_cache[key] = result
+        self._leading_cache[key] = (vecs[:, 0], float(vals[0]))
+        return result
 
 
 def _safe_correlation(X: np.ndarray) -> np.ndarray:
@@ -44,14 +109,14 @@ def _safe_correlation(X: np.ndarray) -> np.ndarray:
 def _eigendecomposition(sub_corr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     if sub_corr.shape[0] == 1:
         return np.asarray([1.0, 0.0]), np.asarray([[1.0, 0.0]])
-    vals, vecs = np.linalg.eigh(sub_corr)
-    order = np.argsort(vals)[::-1]
-    vals = vals[order]
-    vecs = vecs[:, order]
-    if vals.size == 1:
-        vals = np.append(vals, 0.0)
-        vecs = np.column_stack([vecs, np.zeros(vecs.shape[0])])
-    return vals[:2], vecs[:, :2]
+    n = sub_corr.shape[0]
+    vals, vecs = scipy_eigh(
+        sub_corr,
+        subset_by_index=[n - 2, n - 1],
+        driver="evr",
+        check_finite=False,
+    )
+    return vals[::-1].copy(), vecs[:, ::-1].copy()
 
 
 def _quartimax_two(loadings: np.ndarray) -> np.ndarray:
@@ -75,9 +140,13 @@ def _component_correlations(sub_corr: np.ndarray, vector: np.ndarray) -> np.ndar
     return (sub_corr @ vector) / np.sqrt(variance)
 
 
-def _initial_split(corr: np.ndarray, cluster: list[int]) -> tuple[list[int], list[int]]:
+def _initial_split(
+    corr: np.ndarray,
+    cluster: list[int],
+    spectral: _SpectralWorkspace,
+) -> tuple[list[int], list[int]]:
     sub = corr[np.ix_(cluster, cluster)]
-    _, vectors = _eigendecomposition(sub)
+    _, vectors = spectral.top_two(cluster)
     rotated = _quartimax_two(vectors)
     c1 = np.abs(_component_correlations(sub, rotated[:, 0]))
     c2 = np.abs(_component_correlations(sub, rotated[:, 1]))
@@ -91,20 +160,25 @@ def _initial_split(corr: np.ndarray, cluster: list[int]) -> tuple[list[int], lis
     return left, right
 
 
-def _leading_component(corr: np.ndarray, cluster: list[int]) -> tuple[np.ndarray, float]:
-    if len(cluster) == 1:
-        return np.asarray([1.0]), 1.0
-    sub = corr[np.ix_(cluster, cluster)]
-    vals, vecs = np.linalg.eigh(sub)
-    idx = int(np.argmax(vals))
-    return vecs[:, idx], float(vals[idx])
+def _leading_component(
+    corr: np.ndarray,
+    cluster: list[int],
+    spectral: _SpectralWorkspace | None = None,
+) -> tuple[np.ndarray, float]:
+    workspace = spectral if spectral is not None else _SpectralWorkspace(corr)
+    return workspace.leading(cluster)
 
 
-def _objective(corr: np.ndarray, left: list[int], right: list[int]) -> float:
+def _objective(
+    corr: np.ndarray,
+    left: list[int],
+    right: list[int],
+    spectral: _SpectralWorkspace,
+) -> float:
     total = 0.0
     for cluster in (left, right):
         if cluster:
-            total += _leading_component(corr, cluster)[1]
+            total += spectral.leading(cluster)[1]
     return total
 
 
@@ -114,45 +188,30 @@ def _refine_split(
     right: list[int],
     *,
     quality: str,
+    spectral: _SpectralWorkspace,
     max_iter: int = 30,
 ) -> tuple[list[int], list[int]]:
-    all_features = left + right
-    for _ in range(max_iter):
+    all_features = np.asarray(left + right, dtype=np.int64)
+    iteration_limit = min(
+        max_iter,
+        4 if quality == "fast" else 10 if quality == "balanced" else max_iter,
+    )
+    for _ in range(iteration_limit):
         old = (tuple(sorted(left)), tuple(sorted(right)))
-        left_vector, _ = _leading_component(corr, left)
-        right_vector, _ = _leading_component(corr, right)
-
-        left_scores: dict[int, float] = {}
-        right_scores: dict[int, float] = {}
-        for feature in all_features:
-            corr_left = corr[np.ix_([feature], left)].ravel()
-            var_left = float(
-                left_vector.T @ corr[np.ix_(left, left)] @ left_vector
-            )
-            left_scores[feature] = (
-                float(corr_left @ left_vector) ** 2 / max(var_left, _EPS)
-            )
-            corr_right = corr[np.ix_([feature], right)].ravel()
-            var_right = float(
-                right_vector.T @ corr[np.ix_(right, right)] @ right_vector
-            )
-            right_scores[feature] = (
-                float(corr_right @ right_vector) ** 2 / max(var_right, _EPS)
-            )
-
-        proposed_left = [f for f in all_features if left_scores[f] >= right_scores[f]]
-        proposed_right = [f for f in all_features if left_scores[f] < right_scores[f]]
+        left_vector, left_variance = spectral.leading(left)
+        right_vector, right_variance = spectral.leading(right)
+        left_cov = corr[np.ix_(all_features, np.asarray(left, dtype=np.int64))] @ left_vector
+        right_cov = corr[np.ix_(all_features, np.asarray(right, dtype=np.int64))] @ right_vector
+        left_scores = (left_cov * left_cov) / max(left_variance, _EPS)
+        right_scores = (right_cov * right_cov) / max(right_variance, _EPS)
+        goes_left = left_scores >= right_scores
+        proposed_left = all_features[goes_left].tolist()
+        proposed_right = all_features[~goes_left].tolist()
         if proposed_left and proposed_right:
             left, right = proposed_left, proposed_right
-
-        if quality in {"balanced", "exact"}:
-            current = _objective(corr, left, right)
-            ambiguity = sorted(
-                all_features,
-                key=lambda f: abs(left_scores[f] - right_scores[f]),
-            )
-            if quality == "balanced":
-                ambiguity = ambiguity[: max(8, int(np.sqrt(len(all_features)) * 2))]
+        if quality == "exact":
+            current = _objective(corr, left, right, spectral)
+            ambiguity = all_features[np.argsort(np.abs(left_scores - right_scores))].tolist()
             improved = True
             while improved:
                 improved = False
@@ -165,7 +224,7 @@ def _refine_split(
                         candidate_left = left + [feature]
                     else:
                         continue
-                    candidate = _objective(corr, candidate_left, candidate_right)
+                    candidate = _objective(corr, candidate_left, candidate_right, spectral)
                     if candidate > current + 1e-10:
                         left, right, current = candidate_left, candidate_right, candidate
                         improved = True
@@ -188,6 +247,7 @@ def cluster_variables(
     if quality not in {"fast", "balanced", "exact"}:
         raise ValueError("quality must be 'fast', 'balanced', or 'exact'.")
     corr, decision = correlation_matrix(X, backend=backend)
+    spectral = _SpectralWorkspace(corr)
     n_features = corr.shape[0]
     names = (
         [str(value) for value in feature_names]
@@ -208,7 +268,7 @@ def cluster_variables(
         for idx, cluster in enumerate(clusters):
             if len(cluster) <= 1:
                 continue
-            vals, _ = _eigendecomposition(corr[np.ix_(cluster, cluster)])
+            vals, _ = spectral.top_two(cluster)
             candidates.append((float(vals[1]), idx))
         if not candidates:
             break
@@ -218,19 +278,27 @@ def cluster_variables(
         if max_clusters is not None and len(clusters) >= max_clusters:
             break
         source = clusters.pop(split_idx)
-        left, right = _initial_split(corr, source)
-        left, right = _refine_split(corr, left, right, quality=quality)
+        left, right = _initial_split(corr, source, spectral)
+        left, right = _refine_split(
+            corr,
+            left,
+            right,
+            quality=quality,
+            spectral=spectral,
+        )
         clusters.insert(split_idx, left)
         clusters.append(right)
 
     cluster_components: list[tuple[np.ndarray, float]] = [
-        _leading_component(corr, cluster) for cluster in clusters
+        spectral.leading(cluster) for cluster in clusters
+    ]
+    cluster_sigmas = [
+        np.sqrt(max(variance, _EPS)) for _, variance in cluster_components
     ]
     rows: list[dict[str, Any]] = []
     for cluster_id, cluster in enumerate(clusters):
         vector, variance = cluster_components[cluster_id]
-        sub = corr[np.ix_(cluster, cluster)]
-        sigma = np.sqrt(max(float(vector.T @ sub @ vector), _EPS))
+        sigma = cluster_sigmas[cluster_id]
         for local_idx, feature in enumerate(cluster):
             own_cov = float(corr[feature, cluster] @ vector)
             rs_own = (own_cov / sigma) ** 2
@@ -239,12 +307,8 @@ def cluster_variables(
                 if other_id == cluster_id:
                     continue
                 other_vector, _ = cluster_components[other_id]
-                other_sub = corr[np.ix_(other, other)]
-                other_sigma = np.sqrt(
-                    max(float(other_vector.T @ other_sub @ other_vector), _EPS)
-                )
                 covariance = float(corr[feature, other] @ other_vector)
-                competitors.append((covariance / other_sigma) ** 2)
+                competitors.append((covariance / cluster_sigmas[other_id]) ** 2)
             rs_nearest = max(competitors) if competitors else 0.0
             ratio = (1.0 - rs_own) / max(1.0 - rs_nearest, _EPS)
             rows.append(
@@ -261,7 +325,7 @@ def cluster_variables(
 
     cluster_rows = []
     for cluster_id, cluster in enumerate(clusters):
-        vals, _ = _eigendecomposition(corr[np.ix_(cluster, cluster)])
+        vals, _ = spectral.top_two(cluster)
         cluster_rows.append(
             {
                 "cluster": cluster_id,

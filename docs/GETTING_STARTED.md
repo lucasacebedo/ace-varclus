@@ -134,7 +134,7 @@ Independent variables are processed through Joblib threads.
 selector = VarClusACE(n_jobs=-1)
 ```
 
-Leaving `n_jobs=None` is safer when the selector is nested inside an already parallel `GridSearchCV`, `RandomizedSearchCV`, or outer cross-validation loop.
+For nested parallel searches, set `n_jobs=1` on `VarClusACE` explicitly if the outer `GridSearchCV`, `RandomizedSearchCV`, or cross-validation layer already uses all cores. `n_jobs=None` now enables adaptive full-machine parallelism on large fits.
 
 ## Inspect the fitted result
 

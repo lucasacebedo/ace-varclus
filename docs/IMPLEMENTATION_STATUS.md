@@ -18,7 +18,7 @@ This page is the authoritative boundary between current behavior and future inte
 - upper-triangular Rust correlation evaluation followed by symmetric mirroring;
 - wgpu compute-shader correlation kernel;
 - hardware-adapter discovery through wgpu;
-- strict GPU execution semantics;
+- resilient GPU preference with automatic Rust/NumPy CPU fallback;
 - conservative automatic CPU/GPU break-even policy;
 - backend, device, and fallback telemetry;
 - NumPy reference backend for parity testing and fallback;
