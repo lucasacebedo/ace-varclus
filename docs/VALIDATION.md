@@ -19,7 +19,7 @@ GitHub Actions runs on:
 - macOS latest, Python 3.12, 3.13, 3.14, and 3.15;
 - Windows latest, Python 3.12, 3.13, 3.14, and 3.15.
 
-Each Python job installs the runtime/development requirements directly from `pyproject.toml`, then builds the editable native package without dependency/build isolation, runs `pytest -q`, compiles source/tests/examples with `compileall`, and runs Ruff over source, tests, examples, and benchmarks. The primary Rust job enforces `cargo check` and Clippy with warnings denied on Rust 1.100.1. A separate MSRV job compiles the crate with Rust 1.87, and a Python 3.15 wheel-smoke job builds through the pinned maturin GitHub Action, installs the wheel, and imports the package.
+Each Python job installs the runtime/development requirements directly from `pyproject.toml`, builds a release wheel with maturin on the host runner, installs that wheel without re-resolving dependencies, runs `pytest -q`, compiles source/tests/examples with `compileall`, and runs Ruff over source, tests, examples, and benchmarks. The primary Rust job enforces `cargo check` and Clippy with warnings denied on Rust 1.100.1. A separate MSRV job compiles the crate with Rust 1.87, and a Python 3.15 wheel-smoke job builds through the pinned maturin GitHub Action, installs the wheel, and imports the package.
 
 A separate documentation workflow runs on Python 3.15 and validates:
 

@@ -47,12 +47,25 @@ jobs:
           )
           subprocess.check_call([sys.executable, "-m", "pip", "install", *requirements])
           PY
-      - name: Install package
+      - name: Build and install package wheel
         id: install_package
         shell: bash
         run: |
           set -o pipefail
-          python -m pip install --no-build-isolation --no-deps -e . 2>&1 | tee install.log
+          rm -rf dist
+          maturin build --release --out dist --interpreter python 2>&1 | tee install.log
+          python - <<'PY'
+          import glob
+          import subprocess
+          import sys
+
+          wheels = glob.glob("dist/*.whl")
+          if len(wheels) != 1:
+              raise RuntimeError(f"Expected one wheel, found {wheels}")
+          subprocess.check_call(
+              [sys.executable, "-m", "pip", "install", "--no-deps", "--force-reinstall", wheels[0]]
+          )
+          PY
       - name: Report package install failure
         if: failure() && github.event_name == 'pull_request'
         shell: bash
@@ -60,7 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
-            echo "### Package install failure: ${{ matrix.os }} / Python ${{ matrix.python-version }}"
+            echo "### Package build/install failure: ${{ matrix.os }} / Python ${{ matrix.python-version }}"
             echo
             echo '```text'
             tail -n 160 install.log
