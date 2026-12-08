@@ -1,4 +1,5 @@
 [toolchain]
 channel = "1.100.1"
-components = ["clippy", "rustfmt"]
 profile = "minimal"
+# clippy and rustfmt stay off this file. Installing them again collides with
+# cargo-clippy and cargo-fmt when those binaries are already present.

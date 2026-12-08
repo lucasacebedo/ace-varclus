@@ -7,6 +7,7 @@
 - Limited workflow tokens to read access, except the two jobs that comment on a failed pull request.
 - Recorded the eigenpair-reuse baseline by its commit. The benchmark asks `git` for this repository, not whatever directory the process inherited.
 - Cleared the findings reported by the new Ruff check.
+- Left clippy and rustfmt out of the toolchain file. The package build only needs the compiler, and installing those components again collides with binaries that are already present. The Rust CI job still installs clippy once, for the lint step.
 
 ## 0.4.0-alpha.5 — 2026-12-08
 
