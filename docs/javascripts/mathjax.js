@@ -16,7 +16,6 @@ document$.subscribe(() => {
     return;
   }
 
-  MathJax.startup.output.clearCache();
   MathJax.typesetClear();
   MathJax.texReset();
   MathJax.typesetPromise().catch((error) => {

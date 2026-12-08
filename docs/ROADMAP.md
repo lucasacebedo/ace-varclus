@@ -106,4 +106,4 @@ Requires:
 
 ## Performance prioritization rule
 
-Further native work is benchmark-gated. Use `VarClusACE.timings_` on representative datasets and move the dominant stage first. After the 0.4.0a4 debug/fast-path work, the primary candidate is preprocessing sufficient-statistics and categorical/numeric coding; additional GPU surface area is secondary unless measurements show otherwise.
+Further native work is benchmark-gated. Use `VarClusACE.timings_` on representative datasets and move the dominant stage first. After the 0.4.0a5 stabilization/toolchain refresh, the primary candidate is preprocessing sufficient-statistics and categorical/numeric coding; additional GPU surface area is secondary unless measurements show otherwise.

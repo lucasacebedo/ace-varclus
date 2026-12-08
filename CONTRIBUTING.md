@@ -2,7 +2,7 @@
 
 ## Development environment
 
-The library itself supports Python 3.10+. The documentation toolchain requires Python 3.11+ because the current supported Material for MkDocs release no longer supports Python 3.10.
+The supported Python baseline is 3.12–3.15. This aligns the package with the December 2026 stable NumPy/SciPy stack. The repository development toolchain uses Rust 1.100.1 while `rust/Cargo.toml` keeps MSRV 1.87 for the native crate.
 
 ```bash
 git clone https://github.com/lucasacebedo/ace-varclus.git
@@ -27,7 +27,7 @@ python -m pip install -U pip
 python -m pip install -e ".[dev]"
 ```
 
-To build the documentation, use Python 3.11 or newer and install:
+To build the documentation, use Python 3.12 or newer and install:
 
 ```bash
 python -m pip install -e ".[docs]"
@@ -40,7 +40,15 @@ For Python changes:
 ```bash
 pytest -q
 python -m compileall -q src tests examples
-ruff check src tests examples
+ruff check src tests examples benchmarks
+```
+
+For Rust changes:
+
+```bash
+cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+cargo check --manifest-path rust/Cargo.toml --all-targets
+cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 ```
 
 For documentation changes:

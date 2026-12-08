@@ -2,7 +2,7 @@
 
 ## Installation
 
-The repository currently ships as a pure Python package requiring Python 3.10 or later.
+The repository ships as a Python package with a PyO3 Rust native extension and requires Python 3.12 or later.
 
 ```bash
 git clone https://github.com/lucasacebedo/ace-varclus.git

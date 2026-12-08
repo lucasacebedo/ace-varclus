@@ -128,7 +128,7 @@ Monitor:
 Alpha releases may change automatic thresholds and diagnostic schema. Pin exact versions in production experiments:
 
 ```text
-varclus-ace==0.3.0a1
+varclus-ace==0.4.0a5
 ```
 
 A future stable release should guarantee:

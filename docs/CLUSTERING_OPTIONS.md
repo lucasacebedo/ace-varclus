@@ -1,6 +1,6 @@
 # Clustering options
 
-Version documented: **0.4.0a1**.
+Version documented: **0.4.0a5**.
 
 The default `cluster_variables` call is divisive principal-component clustering of a correlation matrix. The numerical fixtures in `tests/fixtures/cluster_variables_parity.json` freeze that Python reference output. The options below do not change that default path.
 

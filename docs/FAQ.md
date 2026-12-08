@@ -66,15 +66,15 @@ No. `VarClusACE()` clusters by the leading eigenvector of a correlation matrix a
 
 ## Is there a GPU backend?
 
-No. GPU, Metal, CUDA, and portable accelerator support are roadmap items.
+Yes. The native extension includes a portable wgpu/WGSL correlation kernel. On supported systems wgpu can use platform backends such as Metal, Direct3D 12, or Vulkan. `backend="auto"` dispatches only above a conservative workload threshold; `backend="gpu"` prefers GPU and falls back safely to CPU if unavailable or if execution fails. There is no separate CUDA-specific implementation.
 
 ## Is the current engine written in Rust?
 
-No. The current reference is Python/NumPy with Joblib threads. A Rust core is planned.
+It is hybrid. Estimator orchestration, mixed-data preprocessing, spectral/clustering control flow, and selection are primarily Python/NumPy/SciPy. Correlation has a PyO3/Rust native CPU path with Rayon and an optional wgpu GPU path; NumPy remains the reference/final fallback.
 
 ## Is the library already 1,000× faster?
 
-No. A 1,000× improvement is a stretch target for selected workloads and requires reproducible evidence. Current repository benchmarks are Python reference measurements.
+No. A 1,000× improvement is a stretch target for selected workloads and requires reproducible evidence. Repository benchmarks are workload-specific measurements across the available reference/native paths and do not establish a universal acceleration factor.
 
 ## What is the main current bottleneck?
 

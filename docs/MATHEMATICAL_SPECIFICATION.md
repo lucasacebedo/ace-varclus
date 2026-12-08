@@ -1,6 +1,6 @@
 # Mathematical specification
 
-This is the implementation-level mathematical specification for `varclus-ace 0.3.0a1`. The specification is split into four auditable parts so formulas remain readable and can evolve independently. It describes the current Python reference engine; roadmap acceleration is documented separately.
+This is the implementation-level mathematical specification for `varclus-ace 0.4.0a5`. The specification is split into four auditable parts so formulas remain readable and can evolve independently. It describes the tested mathematical behavior independently of whether a supported operation is executed by the Python/NumPy reference path or the native Rust/GPU correlation path.
 
 1. [Foundations, dispatch, type inference, binning, pooling, and target-free encoding](MATHEMATICS_FOUNDATIONS.md)
 2. [Supervised binary, regression, and multiclass encodings](MATHEMATICS_SUPERVISED.md)
@@ -9,4 +9,4 @@ This is the implementation-level mathematical specification for `varclus-ace 0.3
 
 ## Scope and authority
 
-These pages translate the formulas implemented in `src/varclus_ace` into mathematical notation. In a discrepancy, the tested source code is the operational behavior and the documentation must be corrected. Planned Rust, GPU, optimal-binning, streaming, or distributed implementations are excluded unless explicitly labelled as roadmap.
+These pages translate the formulas implemented in `src/varclus_ace` and the native correlation backend into mathematical notation. In a discrepancy, the tested source code is the operational behavior and the documentation must be corrected. Implemented Rust/GPU behavior is included where it changes execution semantics; unimplemented optimal-binning, streaming, distributed, or further native acceleration remains explicitly labelled as roadmap.

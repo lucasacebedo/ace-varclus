@@ -11,4 +11,4 @@ __all__ = [
     "native_available",
     "native_version",
 ]
-__version__ = "0.4.0a4"
+__version__ = "0.4.0a5"

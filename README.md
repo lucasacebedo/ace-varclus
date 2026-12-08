@@ -20,7 +20,7 @@ No manual imputation, one-hot encoding, WOE calculation, feature-type declaratio
 
 ## Current version
 
-`0.4.0-alpha.1`
+`0.4.0-alpha.5`
 
 The default clustering runtime uses the measured faster CPU Gram product: Rust pair-dots for tiny matrices (at most 3,000 rows and 16 columns) and NumPy BLAS above that. Sufficiently large workloads can still be dispatched to the GPU kernel. `backend="rust"` forces the native correlation kernel. NumPy remains the correctness reference.
 
@@ -140,6 +140,7 @@ selector.feature_diagnostics()
 - [scikit-learn integration](docs/SCIKIT_LEARN_INTEGRATION.md)
 - [Performance](docs/PERFORMANCE.md)
 - [Validation](docs/VALIDATION.md)
+- [Dependency baseline](docs/DEPENDENCIES.md)
 - [150-variable example](docs/EXAMPLE_150_VARIABLES.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Research register](docs/research/README.md)
@@ -149,7 +150,7 @@ selector.feature_diagnostics()
 ## Important boundaries
 
 - the default clustering call uses principal-component correlation and `_safe_correlation` divides by n; centroid, covariance, proportion, and observation scoring are optional;
-- targets must currently be one-dimensional;
+- targets are normally one-dimensional; `(n, 1)` is normalized and continuous multioutput regression currently uses the first target with a warning;
 - internal target-encoding folds are not group-aware or time-aware;
 - output is dense;
 - sample weights and partial fit are not supported;

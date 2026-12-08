@@ -15,13 +15,13 @@ The project validates behavior at six levels:
 
 GitHub Actions runs on:
 
-- Ubuntu latest, Python 3.10 and 3.13;
-- macOS latest, Python 3.10 and 3.13;
-- Windows latest, Python 3.10 and 3.13.
+- Ubuntu latest, Python 3.12, 3.13, 3.14, and 3.15;
+- macOS latest, Python 3.12, 3.13, 3.14, and 3.15;
+- Windows latest, Python 3.12, 3.13, 3.14, and 3.15.
 
-Each job installs the package with development dependencies, runs `pytest -q`, and compiles source, tests, and examples with `compileall`.
+Each Python job installs the package with development dependencies, runs `pytest -q`, compiles source/tests/examples with `compileall`, and runs Ruff over source, tests, examples, and benchmarks. The primary Rust job enforces `cargo fmt --check`, `cargo check`, and Clippy with warnings denied on Rust 1.100.1. A separate MSRV job compiles the crate with Rust 1.87, and a Python 3.15 wheel-smoke job builds through the pinned maturin GitHub Action, installs the wheel, and imports the package.
 
-A separate documentation workflow runs on Python 3.13 and validates:
+A separate documentation workflow runs on Python 3.15 and validates:
 
 ```bash
 python scripts/normalize_math.py --check

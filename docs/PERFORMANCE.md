@@ -2,7 +2,7 @@
 
 ## Scope
 
-Version 0.4.0a4 stabilizes the experiment-first execution planner on top of the Rust/GPU correlation engine, resilient fallback, and partial spectral solver. Preprocessing and local-search control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
+Version 0.4.0a5 retains the experiment-first execution planner, native binning/categorical-assignment kernels, the measured Rust/NumPy CPU correlation crossover, GPU correlation preference, and resilient fallback. Higher-level preprocessing statistics and most clustering/selection control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
 
 ## Performance model by stage
 

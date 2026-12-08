@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0-alpha.5 — 2026-12-08
+
 ### Native kernels
 
 - Moved numeric quantile binning, and the row assignment of categorical codes, to the Rust extension when it is installed. Categorical frequency ties stay with pandas `value_counts` and `sort_values`, which are not stable across builds. Observed literals are still prefixed before ranking. On the measurement machine both matched the pandas/NumPy reference. Categorical coding was about 4.0× faster at 200,000 rows and 8 levels, and about 2.3× at 4,000 levels. Numeric binning was about 2.8× faster at 200,000 rows and about 3.5× at 500,000 rows.
@@ -22,6 +24,20 @@
 ### Documentation
 
 - Documented the clustering options and the differences that remain: divisor $n$, the 181-angle grid, and the historical `max_clusters` threshold.
+
+### Platform and dependency refresh
+
+- Refreshed the complete dependency/toolchain baseline to the latest stable releases verified on 2026-12-08.
+- Raised the supported Python baseline to 3.12 and expanded CI/wheel coverage through Python 3.15.
+- Updated runtime minimums to NumPy 2.5.5, pandas 3.1.2, scikit-learn 1.9.1, SciPy 1.18.1, and Joblib 1.6.0.
+- Updated development tooling to maturin 1.16.0, pytest 9.2.0, pytest-cov 7.1.0, Ruff 0.17.6, mypy 2.4.1, build 1.6.1, and psutil 7.2.2.
+- Updated Rust development to stable 1.100.1 while preserving crate MSRV 1.87; updated bytemuck 1.25.2, pollster 1.0.3, and Rayon 1.12.0 while retaining already-current PyO3 0.30.1, rust-numpy 0.30.0, and wgpu 31.0.1.
+- Updated GitHub Actions to checkout 7.0.1, setup-python 7.1.0, upload-artifact 7.0.2, and maturin-action 1.51.0.
+- Updated documentation rendering to PyMdown Extensions 13.1.2 and MathJax 4.1.3.
+- Added Dependabot coverage for pip, Cargo, and GitHub Actions plus a pinned Rust development toolchain file.
+- Added Python 3.12–3.15 × Linux/macOS/Windows CI coverage, an explicit Rust 1.87 MSRV check, and a Python 3.15 wheel smoke build.
+- Added a dated dependency-baseline document and synchronized stale README/documentation statements with current hybrid native runtime behavior.
+- Added Ruff and rustfmt enforcement to CI.
 
 ## 0.4.0-alpha.4 — 2026-12-08
 

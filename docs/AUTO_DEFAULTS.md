@@ -1,6 +1,6 @@
 # Automatic defaults
 
-The design principle of `0.4.0a4` is that the no-argument constructor should be the preferred path:
+The design principle of `0.4.0a5` is that the no-argument constructor should be the preferred path:
 
 ```python
 selector = VarClusACE()

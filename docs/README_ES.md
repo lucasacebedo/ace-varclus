@@ -39,6 +39,7 @@ X_test_sel = selector.transform(X_test)
 - [Referencia de API](API_REFERENCE.md): parámetros, métodos y atributos.
 - [Diagnósticos](DIAGNOSTICS.md): interpretación de los outputs.
 - [Ejemplo con 150 variables](EXAMPLE_150_VARIABLES.md): pantallazo lógico completo de un caso hipotético.
-- [Estado real de implementación](IMPLEMENTATION_STATUS.md): diferencia entre lo que funciona hoy y el roadmap Rust/GPU.
+- [Estado real de implementación](IMPLEMENTATION_STATUS.md): diferencia entre lo que funciona hoy, incluido el backend Rust/GPU, y lo que sigue en roadmap.
+- [Baseline de dependencias](DEPENDENCIES.md): versiones estables verificadas en diciembre de 2026 para Python, Rust, documentación y CI.
 
 La documentación principal está en inglés para mantener el repositorio utilizable por una comunidad amplia. Este resumen sirve como guía de navegación y conserva la terminología técnica relevante en español.

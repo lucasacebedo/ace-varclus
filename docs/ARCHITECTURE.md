@@ -142,7 +142,7 @@ Each original feature has a `_FeatureState` containing:
 
 ## Current execution backend
 
-Version 0.4.0a1 uses a hybrid runtime:
+Version 0.4.0a5 uses a hybrid runtime:
 
 - pandas/scikit-learn/NumPy/Joblib for mixed-data preprocessing and estimator contracts;
 - a PyO3 extension for categorical row codes, numeric quantile binning, and correlation;
@@ -151,6 +151,6 @@ Version 0.4.0a1 uses a hybrid runtime:
 - NumPy correlation as the correctness reference and the automatic Gram product once BLAS is faster;
 - NumPy eigendecomposition and Python hierarchy/local-search orchestration after correlation.
 
-`backend="auto"` does not probe the GPU for small problems. Above the current workload threshold it probes a high-performance adapter and may dispatch to GPU. `backend="gpu"` is strict and never silently reports GPU execution while using CPU.
+`backend="auto"` does not probe the GPU for small problems. Above the current workload threshold it probes a high-performance adapter and may dispatch to GPU. `backend="gpu"` is a resilient preference: GPU discovery/execution failures are recorded and fall back to the measured faster CPU Gram path.
 
-The next architectural migration boundary is the eigensolver/local-search layer.
+The next architectural migration boundary is selected from measured stage timings; fold/bin/class sufficient-statistics and lookup transformation remain primary native-kernel candidates, alongside further clustering hot-path work.

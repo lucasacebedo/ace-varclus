@@ -10,7 +10,7 @@ Current package version:
 
 ```python
 import varclus_ace
-print(varclus_ace.__version__)  # 0.4.0a4
+print(varclus_ace.__version__)  # 0.4.0a5
 ```
 
 # `VarClusACE`

@@ -44,6 +44,7 @@ nav:
   - Engineering:
       - Performance: PERFORMANCE.md
       - Validation: VALIDATION.md
+      - Dependency baseline: DEPENDENCIES.md
       - Roadmap: ROADMAP.md
   - Worked example: EXAMPLE_150_VARIABLES.md
   - Research:
@@ -78,7 +79,7 @@ plugins:
 
 extra_javascript:
   - javascripts/mathjax.js
-  - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js
+  - https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.js
 
 extra_css:
   - stylesheets/math.css

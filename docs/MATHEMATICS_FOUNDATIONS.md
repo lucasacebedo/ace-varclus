@@ -1,6 +1,6 @@
 # Mathematical foundations
 
-This document is the implementation-level mathematical specification for `varclus-ace 0.3.0a1`. It describes the formulas used by the current Python reference engine. It does not describe planned Rust/GPU optimizations unless explicitly labelled as roadmap.
+This document is the implementation-level mathematical specification for `varclus-ace 0.4.0a5`. It describes the formulas used by the tested reference behavior. Native Rust/GPU correlation follows the same documented correlation contract where supported; future acceleration that does not yet exist remains labelled as roadmap.
 
 ## 1. Notation
 

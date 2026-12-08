@@ -25,8 +25,8 @@ The documentation build is constrained to compatible major versions:
 
 - MkDocs 1.x;
 - Material for MkDocs 9.8.2 or newer within major version 9;
-- PyMdown Extensions 11.0.1 or newer within major version 11;
-- MathJax 3.2.2, pinned in `mkdocs.yml`.
+- PyMdown Extensions 13.1.2 or newer within major version 13;
+- MathJax 4.1.3, pinned in `mkdocs.yml`.
 
 The MathJax runtime is pinned rather than referenced as an unversioned major so documentation rendering does not change unexpectedly between builds.
 
@@ -117,10 +117,9 @@ CI scans real inline/display mathematics and rejects forbidden GitHub macros bef
 
 MathJax is configured to process only Arithmatex containers. On Material for MkDocs page updates, the renderer:
 
-1. clears the output cache;
-2. clears previous typesetting state;
-3. resets TeX state;
-4. re-typesets the current document.
+1. clears previous typesetting state with the public MathJax API;
+2. resets TeX state;
+3. re-typesets the current document asynchronously.
 
 Long display equations are placed in a horizontally scrollable container on narrow screens and revert to overflow-free output for printing.
 
@@ -141,7 +140,7 @@ python scripts/check_rendered_math.py site --docs-dir docs
 python scripts/normalize_math.py --write
 ```
 
-`scripts/check_rendered_math.py` performs a source-to-output parity check. It counts every real fenced `math` block while ignoring literal examples nested inside larger code fences, then verifies that the generated site contains exactly the same number of display Arithmatex containers. It also checks the representative categorical-cap formula, rejects syntax-highlighted `language-math` output, and confirms that the local MathJax configuration, stylesheet, and pinned MathJax runtime are linked.
+`scripts/check_rendered_math.py` performs a source-to-output parity check. It counts every real fenced `math` block while ignoring literal examples nested inside larger code fences, then verifies that the generated site contains exactly the same number of display Arithmatex containers. It also checks the representative categorical-cap formula, rejects syntax-highlighted `language-math` output, and confirms that the local MathJax configuration, stylesheet, and pinned MathJax 4 runtime are linked.
 
 `scripts/check_docs_links.py` checks all repository-local Markdown links without making network requests.
 

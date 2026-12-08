@@ -1,6 +1,6 @@
 # Implementation status
 
-Version documented: **0.4.0a4**.
+Version documented: **0.4.0a5**.
 
 This page is the authoritative boundary between current behavior and future intent.
 
@@ -23,7 +23,7 @@ This page is the authoritative boundary between current behavior and future inte
 - backend, device, and fallback telemetry;
 - NumPy reference backend for parity testing and fallback;
 - source builds and wheel workflows for macOS, Windows, and Linux;
-- Python 3.10 and 3.13 cross-platform CI.
+- Python 3.12, 3.13, 3.14, and 3.15 cross-platform CI on Linux, macOS, and Windows;
 
 ## Backend behavior
 
