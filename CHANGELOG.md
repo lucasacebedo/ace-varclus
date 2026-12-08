@@ -23,6 +23,7 @@
 - Rejected empty training datasets early and made zero-row reference correlation deterministic.
 - Removed a second full native input copy in the PyO3 bindings.
 - Added GPU output-size overflow checks and validated buffers/workgroups against the actual created device limits.
+- Replaced GPU size/index casts with checked integer conversions to satisfy clippy and make overflow behavior architecture-independent.
 - Corrected benchmark version/commit metadata and cross-platform memory accounting; marked pre-0.4 result JSONs as historical.
 
 
