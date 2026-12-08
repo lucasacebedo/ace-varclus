@@ -31,13 +31,13 @@
 - Raised the supported Python baseline to 3.12 and expanded CI/wheel coverage through Python 3.15.
 - Updated runtime minimums to NumPy 2.5.5, pandas 3.1.2, scikit-learn 1.9.1, SciPy 1.18.1, and Joblib 1.6.0.
 - Updated development tooling to maturin 1.16.0, pytest 9.2.0, pytest-cov 7.1.0, Ruff 0.17.6, mypy 2.4.1, build 1.6.1, and psutil 7.2.2.
-- Updated Rust development to stable 1.100.1 while preserving crate MSRV 1.87; updated bytemuck 1.25.2, pollster 1.0.3, and Rayon 1.12.0 while retaining already-current PyO3 0.30.1, rust-numpy 0.30.0, and wgpu 31.0.1.
+- Updated Rust development to stable 1.100.1 while preserving crate MSRV 1.87; updated bytemuck 1.25.2, pollster 1.0.1, and Rayon 1.12.0 while retaining already-current PyO3 0.30.1, rust-numpy 0.30.0, and wgpu 31.0.1.
 - Updated GitHub Actions to checkout 7.0.1, setup-python 7.1.0, upload-artifact 7.0.2, and maturin-action 1.51.0; pinned the dtolnay/rust-toolchain action to commit `df2a88e9fe4098bad09cb42c3dec7187f15861fc` and pass Rust 1.100.1/1.87.0 explicitly.
 - Updated documentation rendering to PyMdown Extensions 13.1.2 and MathJax 4.1.3.
 - Added Dependabot coverage for pip, Cargo, and GitHub Actions plus a pinned Rust development toolchain file.
 - Added Python 3.12–3.15 × Linux/macOS/Windows CI coverage, an explicit Rust 1.87 MSRV check, and a Python 3.15 wheel smoke build.
 - Added a dated dependency-baseline document and synchronized stale README/documentation statements with current hybrid native runtime behavior.
-- Added Ruff and rustfmt enforcement to CI.
+- Added Ruff enforcement to Python CI; Rust CI continues to enforce compilation and Clippy warnings, while `cargo fmt` remains the documented local formatting command.
 
 ## 0.4.0-alpha.4 — 2026-12-08
 

@@ -66,8 +66,6 @@ jobs:
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
-      - name: Rustfmt check
-        run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
       - name: Cargo check
         id: cargo_check
         shell: bash

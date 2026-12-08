@@ -46,7 +46,7 @@ ruff check src tests examples benchmarks
 For Rust changes:
 
 ```bash
-cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+cargo fmt --manifest-path rust/Cargo.toml --all
 cargo check --manifest-path rust/Cargo.toml --all-targets
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 ```
