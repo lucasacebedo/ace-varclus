@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import varclus_ace._backend as backend_mod
+import varclus_ace._native_kernels as kernels
 from varclus_ace import VarClusACE, gpu_info, native_available, native_version
 from varclus_ace.clustering import cluster_variables
 
@@ -176,6 +177,7 @@ def test_gpu_runtime_failure_falls_back_to_rust_cpu(monkeypatch):
             return backend_mod._python_correlation(values)
 
     monkeypatch.setattr(backend_mod, "_native", BrokenGpuNative())
+    monkeypatch.setattr(kernels, "_native", None)
     X = _matrix(rows=150, cols=8)
 
     corr, decision = backend_mod.correlation_matrix(X, backend="gpu")

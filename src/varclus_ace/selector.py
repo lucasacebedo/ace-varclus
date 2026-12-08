@@ -12,6 +12,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from ._backend import native_available
+from ._preprocessing_common import _is_boolean_or_auto, _is_finite_number, _is_integer_parameter
 from .clustering import ClusterModel, cluster_variables
 from .preprocessing import MixedDataEncoder
 
@@ -94,8 +95,10 @@ class _CollapseProjector:
             if state.mode == "single":
                 projected.append(block[:, 0])
                 continue
+            assert state.mean is not None and state.scale is not None
             standardized = (block - state.mean) / state.scale
             if state.mode == "svd":
+                assert state.direction is not None
                 projected.append(standardized @ state.direction)
             else:
                 projected.append(standardized.mean(axis=1))
@@ -191,7 +194,6 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def transform(self, X: Any) -> Any:
         check_is_fitted(self, "selected_feature_indices_")
         if self.output == "original":
-            validate_data(self, X, reset=False, skip_check_array=True)
             return self._select_original(X)
         return self.preprocessor_._transform_selected(X, self.selected_feature_indices_)
 
@@ -216,7 +218,6 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         and then standardized for correlation or only centered for covariance.
         """
         check_is_fitted(self, ["cluster_model_", "collapse_projector_"])
-        validate_data(self, X, reset=False, skip_check_array=True)
         encoded = self.preprocessor_.transform(X)
         collapsed = self.collapse_projector_.transform(encoded)
         active = collapsed[:, self.active_feature_indices_]
@@ -351,7 +352,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             series = frame[name]
             kind = self.preprocessor_.feature_kinds_[name]
             if kind == "datetime":
-                converted = pd.to_datetime(series, errors="coerce")
+                converted = pd.to_datetime(series, errors="coerce", utc=True)
+                converted = converted.dt.tz_localize(None)
                 missing = converted.isna().to_numpy()
                 n_unique = int(converted[~missing].nunique(dropna=True))
             elif kind == "numerical":
@@ -732,14 +734,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
 
     def _select_original(self, X: Any) -> Any:
         if isinstance(X, pd.DataFrame):
-            if X.shape[1] != self.n_features_in_:
-                raise ValueError(
-                    f"X has {X.shape[1]} columns; expected {self.n_features_in_}."
-                )
-            missing = [name for name in self.feature_names_in_ if name not in X.columns]
-            if missing:
-                raise ValueError(f"X is missing fitted columns: {missing}")
-            return X.loc[:, list(self.selected_features_)].copy()
+            frame = self.preprocessor_._to_frame(X, fitting=False)
+            return frame.loc[:, list(self.selected_features_)].copy()
         array = np.asarray(X)
         if array.ndim != 2:
             raise ValueError("X must be two-dimensional.")
@@ -770,6 +766,18 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def _validate_params(self) -> None:
         if self.output not in {"encoded", "original"}:
             raise ValueError("output must be 'encoded' or 'original'.")
+        if not isinstance(self.optimization, str) or self.optimization not in {
+            "auto", "fast", "balanced", "thorough"
+        }:
+            raise ValueError("optimization must be 'auto', 'fast', 'balanced', or 'thorough'.")
+        if not _is_boolean_or_auto(self.integer_as_categorical):
+            raise ValueError("integer_as_categorical must be True, False, or 'auto'.")
+        if not _is_boolean_or_auto(self.add_missing_indicators):
+            raise ValueError("add_missing_indicators must be True, False, or 'auto'.")
+        if self.n_jobs is not None and (
+            not _is_integer_parameter(self.n_jobs) or self.n_jobs == 0
+        ):
+            raise ValueError("n_jobs must be a non-zero integer or None.")
         if self.quality not in {"auto", "fast", "balanced", "exact"}:
             raise ValueError(
                 "quality must be 'auto', 'fast', 'balanced', or 'exact'."
@@ -786,41 +794,42 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             raise ValueError(
                 "component='centroid' cannot be combined with max_second_eigenvalue."
             )
-        if self.proportion is not None:
-            proportion = float(self.proportion)
-            if not np.isfinite(proportion) or proportion <= 0.0:
-                raise ValueError("proportion must be positive or None.")
-        if (
-            self.max_second_eigenvalue != "auto"
-            and float(self.max_second_eigenvalue) < 0
+        if self.proportion is not None and (
+            not _is_finite_number(self.proportion) or float(self.proportion) <= 0.0
+        ):
+            raise ValueError("proportion must be positive or None.")
+        if not (isinstance(self.max_second_eigenvalue, str) and self.max_second_eigenvalue == "auto") and (
+            not _is_finite_number(self.max_second_eigenvalue)
+            or float(self.max_second_eigenvalue) < 0
         ):
             raise ValueError(
                 "max_second_eigenvalue must be non-negative or 'auto'."
             )
         if self.max_clusters is not None and (
-            not isinstance(self.max_clusters, (int, np.integer))
+            not _is_integer_parameter(self.max_clusters)
             or self.max_clusters < 1
         ):
             raise ValueError("max_clusters must be a positive integer or None.")
         if self.representatives_per_cluster != "auto" and (
-            not isinstance(self.representatives_per_cluster, (int, np.integer))
-            or self.representatives_per_cluster < 1
+            not _is_integer_parameter(self.representatives_per_cluster)
+            or int(self.representatives_per_cluster) < 1
         ):
             raise ValueError(
                 "representatives_per_cluster must be a positive integer or 'auto'."
             )
-        if self.supervised_weight != "auto":
-            value = float(self.supervised_weight)
-            if not 0.0 <= value <= 1.0:
-                raise ValueError(
-                    "supervised_weight must be in [0, 1] or 'auto'."
-                )
+        if self.supervised_weight != "auto" and (
+            not _is_finite_number(self.supervised_weight)
+            or not 0.0 <= float(self.supervised_weight) <= 1.0
+        ):
+            raise ValueError(
+                "supervised_weight must be in [0, 1] or 'auto'."
+            )
         if (
             self.clustering_sample_size != "auto"
             and self.clustering_sample_size is not None
             and (
-                not isinstance(self.clustering_sample_size, (int, np.integer))
-                or self.clustering_sample_size < 2
+                not _is_integer_parameter(self.clustering_sample_size)
+                or int(self.clustering_sample_size) < 2
             )
         ):
             raise ValueError(

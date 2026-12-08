@@ -159,6 +159,32 @@ def test_rust_correlation_matches_numpy_gram():
     assert decision.actual == "python"
 
 
+def test_native_cpu_correlation_accepts_fortran_order():
+    from varclus_ace import _native
+
+    rng = np.random.default_rng(42)
+    values = np.asfortranarray(rng.normal(size=(500, 7)))
+    assert values.flags.f_contiguous and not values.flags.c_contiguous
+
+    actual = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+    np.testing.assert_allclose(actual, _python_correlation(values), rtol=1e-10, atol=1e-10)
+
+
+def test_native_gpu_correlation_handles_extreme_scales_and_fortran_order():
+    from varclus_ace import _native, gpu_info
+
+    if not gpu_info()["available"]:
+        pytest.skip("No hardware GPU adapter in this runner")
+
+    for scale in (np.float32(1e10), np.float32(1e-9)):
+        row = np.asarray([scale, -scale, scale, -scale], dtype=np.float32)
+        values = np.asfortranarray(np.column_stack((row, row)))
+        assert values.flags.f_contiguous and not values.flags.c_contiguous
+
+        actual = np.asarray(_native.correlation_gpu(values), dtype=np.float64)
+        np.testing.assert_allclose(actual, np.ones((2, 2)), rtol=1e-4, atol=1e-4)
+
+
 def test_tiny_gram_stays_on_rust_and_matches():
     rng = np.random.default_rng(6)
     matrix = rng.normal(size=(300, 8))

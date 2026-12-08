@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib import import_module
+from types import ModuleType
 from typing import Any
 
 import numpy as np
 
 from ._native_kernels import prefer_rust_gram
 
+_native: ModuleType | None
 try:
-    from . import _native
+    _native = import_module("._native", package=__package__)
 except ImportError as exc:  # source-tree and unsupported-wheel fallback
     _native = None
     _NATIVE_IMPORT_ERROR: Exception | None = exc
@@ -95,6 +98,7 @@ def _validate_correlation_result(corr: Any, cols: int) -> np.ndarray:
 
 
 def _rust_correlation(values: np.ndarray) -> np.ndarray:
+    assert _native is not None
     return _validate_correlation_result(_native.correlation_cpu(values), values.shape[1])
 
 
@@ -107,7 +111,7 @@ def _cpu_fallback(
 ) -> tuple[np.ndarray, BackendDecision]:
     """Use the measured CPU Gram winner and never fail because acceleration is absent."""
     rows, cols = values.shape
-    if try_native and prefer_rust_gram(rows, cols):
+    if try_native and prefer_rust_gram(rows, cols, available=_native is not None):
         try:
             corr = _rust_correlation(values)
             return corr, BackendDecision(requested, "rust", reason=f"{reason}; Rust CPU fallback")
@@ -119,6 +123,7 @@ def _cpu_fallback(
 
 
 def _gpu_correlation(values: np.ndarray) -> np.ndarray:
+    assert _native is not None
     gpu_values = np.asarray(values, dtype=np.float32, order="C")
     return _validate_correlation_result(
         _native.correlation_gpu(gpu_values),

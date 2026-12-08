@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from ._preprocessing_types import _EPS, _MISSING, _FeatureState
+from ._preprocessing_types import _EPS, _MISSING, FeatureKind, _FeatureState
+
+if TYPE_CHECKING:
+    from .preprocessing import MixedDataEncoder
 
 
 class _SupervisedMixin:
@@ -24,11 +27,12 @@ class _SupervisedMixin:
         category_to_bin: dict[str, int] | None,
         missing_bin_index: int | None,
     ) -> tuple[_FeatureState, np.ndarray, float]:
+        self = cast("MixedDataEncoder", self)
         alphas = self._candidate_smoothing()
         if target["target_type"] == "binary":
             best = self._fit_binary_codes(codes, n_bins, y, fold_ids, alphas)
             mode = "woe" if self.mode_ == "woe" else "target"
-            output_names = (f"{name}__{mode}",)
+            output_names: tuple[str, ...] = (f"{name}__{mode}",)
         elif target["target_type"] == "multiclass":
             best = self._fit_multiclass_codes(
                 codes,
@@ -60,7 +64,7 @@ class _SupervisedMixin:
 
         state = _FeatureState(
             name=name,
-            kind=kind,
+            kind=cast(FeatureKind, kind),
             mode=mode,
             n_bins=n_bins,
             output_names=output_names,
@@ -87,6 +91,7 @@ class _SupervisedMixin:
         fold_ids: np.ndarray,
         alphas: list[float],
     ) -> dict[str, Any]:
+        self = cast("MixedDataEncoder", self)
         n_folds = int(fold_ids.max() + 1)
         flat = fold_ids.astype(np.int64) * n_bins + codes
         fold_event = np.bincount(
@@ -205,6 +210,7 @@ class _SupervisedMixin:
         fold_ids: np.ndarray,
         alphas: list[float],
     ) -> dict[str, Any]:
+        self = cast("MixedDataEncoder", self)
         n_folds = int(fold_ids.max() + 1)
         flat = fold_ids.astype(np.int64) * n_bins + codes
         fold_count = np.bincount(flat, minlength=n_folds * n_bins).reshape(
@@ -259,6 +265,7 @@ class _SupervisedMixin:
         n_classes: int,
         alphas: list[float],
     ) -> dict[str, Any]:
+        self = cast("MixedDataEncoder", self)
         n_folds = int(fold_ids.max() + 1)
         flat = (fold_ids.astype(np.int64) * n_bins + codes) * n_classes + y
         fold_counts = np.bincount(

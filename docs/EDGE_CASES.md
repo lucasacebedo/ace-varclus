@@ -139,7 +139,7 @@ The internal clustering core supports zero columns, but ordinary scikit-learn va
 
 ## Very wide data
 
-`quality="auto"` switches to `fast` above 256 active variables, but correlation memory still scales quadratically. There is no sparse or out-of-core correlation path yet.
+`quality="auto"` switches to `fast` above 128 active variables or at 25,000 or more rows, but correlation memory still scales quadratically. There is no sparse or out-of-core correlation path yet.
 
 ## Very large row count
 

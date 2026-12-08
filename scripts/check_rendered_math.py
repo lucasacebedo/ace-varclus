@@ -16,8 +16,8 @@ CODE_BLOCK_RE = re.compile(r"<pre><code\b[^>]*>(.*?)</code></pre>", flags=re.DOT
 FENCE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 TARGET_FORMULA = r"M_{\mathrm{explicit}}"
 EXPECTED_MATHJAX = "mathjax@4.1.3/tex-mml-chtml.js"
-FORBIDDEN_GITHUB_MACROS = (r"\\operatorname",)
-INLINE_MATH_RE = re.compile(r"(?<!\\)\\$(?!\\$)(.+?)(?<!\\)\\$", flags=re.DOTALL)
+FORBIDDEN_GITHUB_MACROS = (r"\operatorname",)
+INLINE_MATH_RE = re.compile(r"(?<!\\)(?<!\$)\$(?!\$)(.+?)(?<!\\)\$(?!\$)")
 
 
 def fail(message: str) -> None:

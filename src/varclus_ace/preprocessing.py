@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.utils.validation import check_is_fitted, validate_data
+from sklearn.utils.validation import check_is_fitted
 
 from ._preprocessing_common import _CommonMixin
 from ._preprocessing_fit import _FitMixin
@@ -61,7 +61,6 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
         This is used by the selector after it has fixed its feature set.
         """
         check_is_fitted(self, 'feature_states_')
-        validate_data(self, X, reset=False, skip_check_array=True)
         frame = self._to_frame(X, fitting=False)
         blocks: list[np.ndarray] = []
         for index in feature_indices:

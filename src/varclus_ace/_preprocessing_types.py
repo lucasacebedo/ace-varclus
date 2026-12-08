@@ -12,10 +12,12 @@ _RARE = "__ACE_RARE__"
 _VALUE_PREFIX = "__ACE_VALUE__:"
 _EPS = np.finfo(np.float64).eps
 
+FeatureKind = Literal['numerical', 'categorical', 'datetime']
+
 @dataclass
 class _FeatureState:
     name: str
-    kind: Literal['numerical', 'categorical', 'datetime']
+    kind: FeatureKind
     mode: str
     n_bins: int
     output_names: tuple[str, ...]

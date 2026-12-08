@@ -60,6 +60,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    let value = covariance / sqrt(max(variance_x * variance_y, 1e-20));
+    let standard_deviation_y = sqrt(variance_y);
+    let scaled_covariance = clamp(
+        covariance / sqrt(variance_x),
+        -standard_deviation_y,
+        standard_deviation_y
+    );
+    let value = scaled_covariance / standard_deviation_y;
     out_corr[index] = clamp(value, -1.0, 1.0);
 }

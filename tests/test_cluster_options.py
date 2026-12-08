@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 
 from varclus_ace import VarClusACE
-from varclus_ace.clustering import cluster_variables
+from varclus_ace.clustering import _safe_correlation, cluster_variables
 from varclus_ace.selector import _CollapseProjector
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "cluster_variables_parity.json"
@@ -429,6 +429,29 @@ def test_empty_matrix_scores_zero_columns() -> None:
     model = cluster_variables(np.empty((4, 0)), backend="python")
     assert model.clusters == []
     assert model.score_observations(np.empty((3, 0))).shape == (3, 0)
+
+
+def test_zero_row_clustering_uses_finite_training_location() -> None:
+    values = np.empty((0, 3), dtype=np.float64)
+    np.testing.assert_array_equal(_safe_correlation(values), np.eye(3))
+    model = cluster_variables(values, backend="python")
+    np.testing.assert_array_equal(model.correlation, np.eye(3))
+    np.testing.assert_array_equal(model.means, np.zeros(3))
+    np.testing.assert_array_equal(model.scales, np.ones(3))
+    covariance = cluster_variables(values, matrix="covariance", backend="python")
+    np.testing.assert_array_equal(covariance.correlation, np.zeros((3, 3)))
+    np.testing.assert_array_equal(covariance.means, np.zeros(3))
+
+
+@pytest.mark.parametrize("max_clusters", [True, np.bool_(True), 0, 1.5])
+def test_cluster_variables_rejects_non_integer_cluster_caps(max_clusters) -> None:
+    with pytest.raises(ValueError, match="max_clusters"):
+        cluster_variables(np.eye(3), max_clusters=max_clusters)
+
+
+def test_cluster_variables_rejects_wrong_feature_name_count() -> None:
+    with pytest.raises(ValueError, match="feature_names has 2 entries; expected 3"):
+        cluster_variables(np.eye(3), feature_names=["first", "second"])
 
 
 def test_varclusace_defaults_stay_principal_correlation_and_score_is_separate() -> None:

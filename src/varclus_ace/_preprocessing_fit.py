@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import warnings
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.utils.validation import validate_data
 
-from ._preprocessing_types import _EPS, _MISSING, _FeatureState
+from ._preprocessing_types import _EPS, _MISSING, FeatureKind, _FeatureState
+
+if TYPE_CHECKING:
+    from .preprocessing import MixedDataEncoder
 
 
 class _FitMixin:
     def _fit_internal(self, X: Any, y: Any | None, *, return_oof: bool) -> np.ndarray:
+        self = cast("MixedDataEncoder", self)
         self._validate_params()
         validate_data(self, X, reset=True, skip_check_array=True)
         frame = self._to_frame(X, fitting=True)
@@ -104,6 +108,7 @@ class _FitMixin:
         target: dict[str, Any],
         n_samples: int,
     ) -> dict[str, Any]:
+        self = cast("MixedDataEncoder", self)
         if target["mode"] == "unsupervised":
             return target
 
@@ -150,6 +155,7 @@ class _FitMixin:
         target: dict[str, Any],
         return_oof: bool,
     ) -> tuple[_FeatureState, np.ndarray]:
+        self = cast("MixedDataEncoder", self)
         if self.mode_ == "unsupervised":
             return self._fit_unsupervised_feature(
                 series,
@@ -213,6 +219,7 @@ class _FitMixin:
         *,
         return_output: bool,
     ) -> tuple[_FeatureState, np.ndarray]:
+        self = cast("MixedDataEncoder", self)
         if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
             finite = values[np.isfinite(values)]
@@ -229,7 +236,7 @@ class _FitMixin:
                 scale = 1.0
             missing = ~np.isfinite(values)
             transformed = (np.where(missing, median, values) - median) / scale
-            add_indicator = self._resolve_missing_indicator(missing.any())
+            add_indicator = self._resolve_missing_indicator(bool(missing.any()))
             blocks = [transformed]
             names = [f"{name}__robust"]
             if add_indicator:
@@ -243,7 +250,7 @@ class _FitMixin:
             quality = float(np.var(transformed))
             state = _FeatureState(
                 name=name,
-                kind=kind,
+                kind=cast(FeatureKind, kind),
                 mode="robust",
                 n_bins=1,
                 output_names=tuple(names),
