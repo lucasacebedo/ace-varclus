@@ -22,7 +22,9 @@ pub fn assign_codes<'py>(
     })?;
     let mut mapping: HashMap<&str, i32> = HashMap::with_capacity(categories.len());
     for (index, category) in categories.iter().enumerate() {
-        mapping.insert(category.as_str(), index as i32);
+        let code = i32::try_from(index)
+            .map_err(|_| PyValueError::new_err("category mapping does not fit in a 32-bit code"))?;
+        mapping.insert(category.as_str(), code);
     }
     let rare_code = mapping.get(rare_token).copied();
     let mut codes = vec![0i32; items.len()];
@@ -35,7 +37,9 @@ pub fn assign_codes<'py>(
         *slot = match mapping.get(text) {
             Some(code) => *code,
             None => rare_code.ok_or_else(|| {
-                PyValueError::new_err("value is outside the category mapping and there is no rare bin")
+                PyValueError::new_err(
+                    "value is outside the category mapping and there is no rare bin",
+                )
             })?,
         };
     }

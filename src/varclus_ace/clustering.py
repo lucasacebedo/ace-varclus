@@ -527,16 +527,16 @@ def _resolve_split_controls(
     max_clusters: int | None,
     average_variance: float,
 ) -> tuple[bool, float | None, bool, float | None]:
-    """Return MAXEIGEN and PROPORTION as PROC VARCLUS states them.
+    """Resolve the second-eigenvalue limit and the explained-variance floor.
 
     The historical principal-correlation call keeps threshold 1 even when
-    ``max_clusters`` is set. PROC VARCLUS would use 0 in that case; this
-    reference does not, so the frozen default path stays put.
+    ``max_clusters`` is set. Setting ``max_clusters`` does not turn that
+    threshold off, so the frozen default path stays put.
     """
     if component == "centroid" and max_second_eigenvalue is not None:
         raise ValueError(
-            "component='centroid' cannot be combined with max_second_eigenvalue; "
-            "PROC VARCLUS rejects CENTROID with MAXEIGEN. Use proportion."
+            "component='centroid' cannot be combined with max_second_eigenvalue. "
+            "Use proportion."
         )
 
     resolved_proportion = None if proportion is None else float(proportion)
@@ -623,8 +623,8 @@ def cluster_variables(
     The default call is principal-component clustering of the population
     correlation, stopping at a second eigenvalue of 1. ``component='centroid'``
     uses the normalized vector of ones. ``matrix='covariance'`` skips scaling
-    and uses the same ``/n`` product as the correlation. ``proportion`` is the
-    PROC VARCLUS explained-variance floor. A value above 1 is read as a
+    and uses the same ``/n`` product as the correlation. ``proportion`` is an
+    explained-variance floor. A value above 1 is read as a
     percentage. Observation scores come from :meth:`ClusterModel.score_observations`
     and do not replace column selection.
     """

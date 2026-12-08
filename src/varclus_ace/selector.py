@@ -175,7 +175,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.n_jobs = n_jobs
         self.random_state = random_state
 
-    def fit(self, X: Any, y: Any | None = None) -> "VarClusACE":
+    def fit(self, X: Any, y: Any | None = None) -> VarClusACE:
         self._fit_internal(X, y, return_training_output=False)
         return self
 
@@ -825,25 +825,27 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             or self.max_clusters < 1
         ):
             raise ValueError("max_clusters must be a positive integer or None.")
-        if self.representatives_per_cluster != "auto":
-            if (
-                not isinstance(self.representatives_per_cluster, (int, np.integer))
-                or self.representatives_per_cluster < 1
-            ):
-                raise ValueError(
-                    "representatives_per_cluster must be a positive integer or 'auto'."
-                )
+        if self.representatives_per_cluster != "auto" and (
+            not isinstance(self.representatives_per_cluster, (int, np.integer))
+            or self.representatives_per_cluster < 1
+        ):
+            raise ValueError(
+                "representatives_per_cluster must be a positive integer or 'auto'."
+            )
         if self.supervised_weight != "auto":
             value = float(self.supervised_weight)
             if not 0.0 <= value <= 1.0:
                 raise ValueError(
                     "supervised_weight must be in [0, 1] or 'auto'."
                 )
-        if self.clustering_sample_size != "auto" and self.clustering_sample_size is not None:
-            if (
+        if (
+            self.clustering_sample_size != "auto"
+            and self.clustering_sample_size is not None
+            and (
                 not isinstance(self.clustering_sample_size, (int, np.integer))
                 or self.clustering_sample_size < 2
-            ):
-                raise ValueError(
-                    "clustering_sample_size must be an integer of at least 2, None, or 'auto'."
-                )
+            )
+        ):
+            raise ValueError(
+                "clustering_sample_size must be an integer of at least 2, None, or 'auto'."
+            )

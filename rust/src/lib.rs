@@ -16,6 +16,20 @@ type NumericBinResult<'py> = PyResult<(
     isize,
 )>;
 
+fn ensure_rectangular(len: usize, rows: usize, cols: usize) -> Result<(), &'static str> {
+    let cells = rows
+        .checked_mul(cols)
+        .ok_or("correlation dimensions overflow")?;
+    if len != cells {
+        return Err("correlation input length does not match its shape");
+    }
+    // The kernel also allocates the dense p by p result.
+    if cols.checked_mul(cols).is_none() {
+        return Err("correlation dimensions overflow");
+    }
+    Ok(())
+}
+
 #[pyfunction]
 fn native_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -41,6 +55,7 @@ fn correlation_cpu<'py>(
     let data = owned
         .as_slice()
         .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?;
+    ensure_rectangular(data.len(), rows, cols).map_err(PyValueError::new_err)?;
 
     let result = py.detach(|| cpu::correlation(data, rows, cols));
     let array = numpy::ndarray::Array2::from_shape_vec((cols, cols), result)
@@ -94,6 +109,7 @@ fn correlation_gpu<'py>(
     let data = owned
         .as_slice()
         .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?;
+    ensure_rectangular(data.len(), rows, cols).map_err(PyValueError::new_err)?;
 
     let result = py
         .detach(|| gpu::correlation(data, rows, cols))
@@ -112,4 +128,17 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(assign_categorical_codes, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_gpu, module)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_rectangular;
+
+    #[test]
+    fn rejects_overflow_and_a_short_buffer() {
+        assert!(ensure_rectangular(0, usize::MAX, 2).is_err());
+        assert!(ensure_rectangular(3, 2, 2).is_err());
+        assert!(ensure_rectangular(usize::MAX, 1, usize::MAX).is_err());
+        assert!(ensure_rectangular(4, 2, 2).is_ok());
+    }
 }

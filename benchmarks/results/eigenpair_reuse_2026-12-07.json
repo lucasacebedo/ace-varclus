@@ -4,7 +4,7 @@
   "change": "Each ordered cluster builds its submatrix once and reuses that dominant eigenpair in refinement, the local objective, and the diagnostic tables. Rank-one updates are not included.",
   "numeric_result": "Unchanged. Frozen fixtures and a bit-exact snapshot of fast, balanced, exact, centroid, covariance, and proportion outputs match the parent tree.",
   "baseline_commit": "d620c4c581c3509c2c89e42c84363ec559a70004",
-  "baseline_branch": "cursor/opciones-sas-referencia-d013",
+  "baseline_branch": "clustering-options",
   "machine": {
     "python": "3.12.3",
     "numpy": "2.5.5",

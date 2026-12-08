@@ -44,8 +44,9 @@ _TIMED_TARGETS = (
 
 def git_commit() -> str | None:
     try:
+        repo = Path(__file__).resolve().parents[1]
         completed = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
             check=True,
             capture_output=True,
             text=True,

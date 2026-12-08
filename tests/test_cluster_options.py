@@ -282,7 +282,13 @@ def test_proportion_above_one_is_a_percentage_and_centroid_rejects_maxeigen() ->
     assert capped.proportion == pytest.approx(1.0)
     assert len(capped.clusters) <= 2
 
-    with pytest.raises(ValueError, match="proportion"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "^component='centroid' cannot be combined with "
+            "max_second_eigenvalue. Use proportion.$"
+        ),
+    ):
         cluster_variables(values, component="centroid", max_second_eigenvalue=1.0)
 
 
