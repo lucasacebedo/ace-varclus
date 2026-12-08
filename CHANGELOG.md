@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Described split controls with this library's names. The default remains principal-component correlation with second-eigenvalue threshold 1, including the `maxeigen_*` controls.
+- Described split controls with this library's names. The default remains principal-component correlation with second-eigenvalue threshold 1. The internal controls are `second_eigenvalue_active` and `second_eigenvalue_limit`.
 - Rejected a native correlation whose buffer length does not match its shape, or whose dimensions overflow, before the kernel indexes it.
 - Limited workflow tokens to read access, except the two jobs that comment on a failed pull request.
 - Recorded the eigenpair-reuse baseline by its commit. The benchmark asks `git` for this repository, not whatever directory the process inherited.
