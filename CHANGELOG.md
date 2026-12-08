@@ -1,14 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Described split controls with this library's names. The default remains principal-component correlation with second-eigenvalue threshold 1. The internal controls are `second_eigenvalue_active` and `second_eigenvalue_limit`.
-- Rejected a native correlation whose buffer length does not match its shape, or whose dimensions overflow, before the kernel indexes it.
-- Limited workflow tokens to read access, except the jobs that comment on a failed pull request.
-- Recorded the eigenpair-reuse baseline by its commit. The benchmark asks `git` for this repository, not whatever directory the process inherited.
-- Cleared the findings reported by the new Ruff check.
-- Left clippy and rustfmt out of the toolchain file. The package build only needs the compiler, and installing those components again collides with binaries that are already present. The Rust CI job still installs clippy once, for the lint step.
-
 ## 0.4.0-alpha.5 — 2026-12-08
 
 ### Native kernels
@@ -22,6 +13,7 @@
 - Froze the current `cluster_variables` Python-reference output (partition, $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion`) in `tests/fixtures/cluster_variables_parity.json`.
 - Recorded that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles.
 - Kept the alpha.4 restore of bounded ambiguous-move verification on `balanced`. On the frozen local-search matrix that search reaches the same partition as `exact`; `fast` stays on nearest-component reassignment.
+- Replayed that frozen partition with `backend="auto"`, the correlation engine `VarClusACE()` selects. Rust pair-dots are used at or below 3,000 rows and 16 columns; NumPy BLAS is used above either limit. Every frozen matrix is inside the Rust limit, so the replay used Rust. The partition matched the Python-reference oracle, and the recorded diagnostics stayed inside the fixture tolerance. The oracle numbers were left unchanged.
 
 ### Added
 
@@ -46,6 +38,15 @@
 - Hardened packaging validation: split CI dependency resolution from native packaging, test the actual release wheel on every Python/OS matrix cell, and select explicit manylinux Python interpreters for maturin-action.
 - Added a dated dependency-baseline document and synchronized stale README/documentation statements with current hybrid native runtime behavior.
 - Ruff 0.17.6 and rustfmt remain documented development tools; the release CI focuses on build/test/compile correctness plus Clippy, avoiding an unrelated repository-wide formatting rewrite during the dependency refresh.
+
+### Notes for this alpha
+
+- Described split controls with this library's names. The default remains principal-component correlation with second-eigenvalue threshold 1. The internal controls are `second_eigenvalue_active` and `second_eigenvalue_limit`.
+- Rejected a native correlation whose buffer length does not match its shape, or whose dimensions overflow, before the kernel indexes it.
+- Limited workflow tokens to read access, except the jobs that comment on a failed pull request.
+- Recorded the eigenpair-reuse baseline by its commit. The benchmark asks `git` for this repository, not whatever directory the process inherited.
+- Cleared the findings reported by the new Ruff check.
+- Left clippy and rustfmt out of the toolchain file. The package build only needs the compiler, and installing those components again collides with binaries that are already present. The Rust CI job still installs clippy once, for the lint step.
 
 ## 0.4.0-alpha.4 — 2026-12-08
 

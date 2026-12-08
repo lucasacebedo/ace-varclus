@@ -62,7 +62,7 @@ Multiclass features create one WOE column per class. Target-free numeric feature
 
 ## Does the default call use every clustering option?
 
-No. `VarClusACE()` clusters by the leading eigenvector of a correlation matrix and divides that correlation by $n$. Centroid components, covariance, `proportion`, and `score_observations` are optional and stay off in that default. The frozen Python output is described in [Clustering options](CLUSTERING_OPTIONS.md).
+No. `VarClusACE()` clusters by the leading eigenvector of a correlation matrix and divides that correlation by $n$. Centroid components, covariance, `proportion`, and `score_observations` are optional and stay off in that default. The frozen Python output is described in [Clustering options](CLUSTERING_OPTIONS.md). Replaying that partition with `backend="auto"` used Rust, because each frozen matrix is at or below 3,000 rows and 16 columns, and the partition matched.
 
 ## Is there a GPU backend?
 
