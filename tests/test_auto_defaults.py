@@ -28,7 +28,7 @@ def test_default_screening_removes_degenerate_and_identifier_like_features():
     selector = VarClusACE(optimization="fast", n_jobs=1, random_state=23)
     transformed = selector.fit_transform(X, y)
 
-    status = dict(zip(selector.feature_names_in_, selector.feature_status_))
+    status = dict(zip(selector.feature_names_in_, selector.feature_status_, strict=True))
     assert status["all_missing"] == "all_missing"
     assert status["constant"] == "constant"
     assert status["customer_id"] == "identifier_like"

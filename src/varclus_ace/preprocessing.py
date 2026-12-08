@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -41,7 +42,7 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
         self.random_state = random_state
         self.output_dtype = output_dtype
 
-    def fit(self, X: Any, y: Any | None=None) -> 'MixedDataEncoder':
+    def fit(self, X: Any, y: Any | None=None) -> MixedDataEncoder:
         self._fit_internal(X, y, return_oof=False)
         return self
 

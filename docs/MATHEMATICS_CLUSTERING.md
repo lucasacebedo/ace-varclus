@@ -114,7 +114,7 @@ At each hierarchy step, the candidate cluster with the largest $\lambda_2(C)$ is
 \max_C\lambda_2(C)\le\tau,
 ```
 
-where $\tau=1$ by default, or when `max_clusters` is reached. On this default path $\lambda_1/|C|$ is stored as `variance_proportion` and is not part of the stop. Centroid components, covariance input, a `PROPORTION` threshold, and observation scores are separate options in section 19. They are not used when those arguments are left at their defaults.
+where $\tau=1$ by default, or when `max_clusters` is reached. On this default path $\lambda_1/|C|$ is stored as `variance_proportion` and is not part of the stop. Centroid components, covariance input, a `proportion` threshold, and observation scores are separate options in section 19. They are not used when those arguments are left at their defaults.
 
 ## 16. Two-axis rotation and initial split
 

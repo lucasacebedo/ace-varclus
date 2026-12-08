@@ -527,16 +527,16 @@ def _resolve_split_controls(
     max_clusters: int | None,
     average_variance: float,
 ) -> tuple[bool, float | None, bool, float | None]:
-    """Return MAXEIGEN and PROPORTION as PROC VARCLUS states them.
+    """Resolve the second-eigenvalue limit and the explained-variance floor.
 
     The historical principal-correlation call keeps threshold 1 even when
-    ``max_clusters`` is set. PROC VARCLUS would use 0 in that case; this
-    reference does not, so the frozen default path stays put.
+    ``max_clusters`` is set. Setting ``max_clusters`` does not turn that
+    threshold off, so the frozen default path stays put.
     """
     if component == "centroid" and max_second_eigenvalue is not None:
         raise ValueError(
-            "component='centroid' cannot be combined with max_second_eigenvalue; "
-            "PROC VARCLUS rejects CENTROID with MAXEIGEN. Use proportion."
+            "component='centroid' cannot be combined with max_second_eigenvalue. "
+            "Use proportion."
         )
 
     resolved_proportion = None if proportion is None else float(proportion)
@@ -551,24 +551,24 @@ def _resolve_split_controls(
             resolved_proportion = 1.0 if max_clusters is not None else 0.75
         return False, None, True, resolved_proportion
 
-    maxeigen_active = False
-    maxeigen_value: float | None = None
+    second_eigenvalue_active = False
+    second_eigenvalue_limit: float | None = None
     if max_second_eigenvalue is None:
         if resolved_proportion is None:
-            maxeigen_active = True
-            maxeigen_value = (
+            second_eigenvalue_active = True
+            second_eigenvalue_limit = (
                 float(average_variance) if matrix == "covariance" else 1.0
             )
     else:
-        maxeigen_value = float(max_second_eigenvalue)
-        if not np.isfinite(maxeigen_value) or maxeigen_value < 0.0:
+        second_eigenvalue_limit = float(max_second_eigenvalue)
+        if not np.isfinite(second_eigenvalue_limit) or second_eigenvalue_limit < 0.0:
             raise ValueError("max_second_eigenvalue must be non-negative.")
-        maxeigen_active = True
+        second_eigenvalue_active = True
 
     proportion_active = resolved_proportion is not None
-    if not maxeigen_active and not proportion_active:
+    if not second_eigenvalue_active and not proportion_active:
         raise ValueError("No split criterion is active.")
-    return maxeigen_active, maxeigen_value, proportion_active, resolved_proportion
+    return second_eigenvalue_active, second_eigenvalue_limit, proportion_active, resolved_proportion
 
 
 def _explained_proportion(
@@ -623,8 +623,8 @@ def cluster_variables(
     The default call is principal-component clustering of the population
     correlation, stopping at a second eigenvalue of 1. ``component='centroid'``
     uses the normalized vector of ones. ``matrix='covariance'`` skips scaling
-    and uses the same ``/n`` product as the correlation. ``proportion`` is the
-    PROC VARCLUS explained-variance floor. A value above 1 is read as a
+    and uses the same ``/n`` product as the correlation. ``proportion`` is an
+    explained-variance floor. A value above 1 is read as a
     percentage. Observation scores come from :meth:`ClusterModel.score_observations`
     and do not replace column selection.
     """
@@ -662,8 +662,8 @@ def cluster_variables(
     )
     average_variance = float(np.mean(np.diag(corr))) if n_features else 0.0
     (
-        maxeigen_active,
-        resolved_maxeigen,
+        second_eigenvalue_active,
+        resolved_second_eigenvalue,
         proportion_active,
         resolved_proportion,
     ) = _resolve_split_controls(
@@ -690,7 +690,7 @@ def cluster_variables(
             decision_actual=decision.actual,
             decision_device=decision.device,
             decision_reason=decision.reason,
-            max_second_eigenvalue=resolved_maxeigen if maxeigen_active else None,
+            max_second_eigenvalue=resolved_second_eigenvalue if second_eigenvalue_active else None,
             proportion=resolved_proportion if proportion_active else None,
             factor_cache=factor_cache,
         )
@@ -709,13 +709,13 @@ def cluster_variables(
                 continue
             factors = _ensure_eigen(_cluster_factors(corr, cluster, factor_cache))
             second = float(factors.top_values[1])
-            if maxeigen_active and second > resolved_maxeigen:
+            if second_eigenvalue_active and second > resolved_second_eigenvalue:
                 eig_candidates.append((second, idx))
             if proportion_active:
                 explained = _explained_proportion(factors, component)
                 if explained < resolved_proportion:
                     prop_candidates.append((explained, idx))
-        if maxeigen_active and eig_candidates:
+        if second_eigenvalue_active and eig_candidates:
             _, split_idx = max(eig_candidates)
         elif proportion_active and prop_candidates:
             _, split_idx = min(prop_candidates)

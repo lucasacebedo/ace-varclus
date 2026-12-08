@@ -123,7 +123,7 @@ def test_default_call_keeps_the_principal_correlation_contract() -> None:
         assert np.all(default.score_coefficients[outside, cluster_id] == 0.0)
 
 
-def test_covariance_is_the_centered_gram_and_does_not_reuse_maxeigen_1() -> None:
+def test_covariance_is_the_centered_gram_and_does_not_reuse_threshold_1() -> None:
     values = _matrix(seed=11)
     values = values * np.array([1.0, 12.0, 0.05, 7.0, 0.3])
     model = cluster_variables(values, matrix="covariance", backend="python")
@@ -204,7 +204,7 @@ def test_centroid_uses_equal_weights_for_variance_r2_and_scores() -> None:
     )
 
 
-def test_proportion_splits_when_the_default_maxeigen_stops() -> None:
+def test_proportion_splits_when_the_default_second_eigenvalue_stops() -> None:
     case = _fixture_case("proportion_does_not_split")
     values = np.asarray(case["X"], dtype=np.float64)
     parameters = {
@@ -226,7 +226,7 @@ def test_proportion_splits_when_the_default_maxeigen_stops() -> None:
             assert float(row.variance_proportion) >= 0.75 - 1e-8
 
 
-def test_maxeigen_is_tried_before_proportion() -> None:
+def test_second_eigenvalue_is_tried_before_proportion() -> None:
     case = _fixture_case("proportion_does_not_split")
     values = np.asarray(case["X"], dtype=np.float64)
     parameters = {
@@ -236,7 +236,7 @@ def test_maxeigen_is_tried_before_proportion() -> None:
     }
 
     proportion_only = cluster_variables(values, proportion=0.30, **parameters)
-    maxeigen_only = cluster_variables(values, max_second_eigenvalue=0.5, **parameters)
+    second_eigenvalue_only = cluster_variables(values, max_second_eigenvalue=0.5, **parameters)
     both = cluster_variables(
         values,
         max_second_eigenvalue=0.5,
@@ -244,7 +244,7 @@ def test_maxeigen_is_tried_before_proportion() -> None:
         **parameters,
     )
     assert len(proportion_only.clusters) == 1
-    assert both.clusters == maxeigen_only.clusters
+    assert both.clusters == second_eigenvalue_only.clusters
     assert len(both.clusters) > 1
     assert both.max_second_eigenvalue == pytest.approx(0.5)
     assert both.proportion == pytest.approx(0.30)
@@ -262,7 +262,7 @@ def test_maxeigen_is_tried_before_proportion() -> None:
     assert len(both_fallback.clusters) > 1
 
 
-def test_proportion_above_one_is_a_percentage_and_centroid_rejects_maxeigen() -> None:
+def test_proportion_above_one_is_a_percentage_and_centroid_rejects_second_eigenvalue() -> None:
     values = _matrix(seed=19)
     percent = cluster_variables(values, proportion=75, backend="python", quality="fast")
     fraction = cluster_variables(values, proportion=0.75, backend="python", quality="fast")
@@ -282,7 +282,13 @@ def test_proportion_above_one_is_a_percentage_and_centroid_rejects_maxeigen() ->
     assert capped.proportion == pytest.approx(1.0)
     assert len(capped.clusters) <= 2
 
-    with pytest.raises(ValueError, match="proportion"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "^component='centroid' cannot be combined with "
+            "max_second_eigenvalue. Use proportion.$"
+        ),
+    ):
         cluster_variables(values, component="centroid", max_second_eigenvalue=1.0)
 
 

@@ -236,7 +236,6 @@ class _CommonMixin:
             edges = state.edges if state.edges is not None else np.asarray([], dtype=float)
             codes = np.searchsorted(edges, values, side='right').astype(np.int32)
             missing = ~np.isfinite(values)
-            nonmissing_bins = len(edges) + 1
             if missing.any():
                 if state.missing_bin_index is None:
                     codes[missing] = -1
