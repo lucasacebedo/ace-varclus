@@ -1,6 +1,8 @@
 """Frozen principal-correlation output of ``cluster_variables``.
 
 The JSON fixture is the Python reference oracle (``backend="python"``).
+``test_frozen_partition_matches_the_backend_varclus_ace_selects`` replays
+that partition with ``backend="auto"``.
 See ``docs/CLUSTERING_OPTIONS.md``.
 """
 
@@ -11,7 +13,12 @@ from pathlib import Path
 
 import numpy as np
 
-from varclus_ace._backend import _python_correlation
+from varclus_ace._backend import _python_correlation, native_available
+from varclus_ace._native_kernels import (
+    _RUST_GRAM_MAX_COLUMNS,
+    _RUST_GRAM_MAX_ROWS,
+    prefer_rust_gram,
+)
 from varclus_ace.clustering import _quartimax_two, _safe_correlation, cluster_variables
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "cluster_variables_parity.json"
@@ -56,8 +63,15 @@ def _close(actual: float, expected: float, *, rtol: float, atol: float) -> bool:
     return bool(np.isclose(actual, expected, rtol=rtol, atol=atol))
 
 
-def _assert_frozen(model, expected: dict, *, rtol: float, atol: float) -> None:
-    assert model.backend == "python"
+def _assert_frozen(
+    model,
+    expected: dict,
+    *,
+    rtol: float,
+    atol: float,
+    backend: str = "python",
+) -> None:
+    assert model.backend == backend
     assert model.clusters == expected["partition"]
     assert len(model.cluster_table) == len(expected["clusters"])
     for row, wanted, members in zip(
@@ -181,6 +195,54 @@ def test_quartimax_initializer_uses_the_frozen_181_angle_grid() -> None:
     )
 
     np.testing.assert_allclose(_quartimax_two(loadings), loadings @ rotation, rtol=0.0, atol=0.0)
+
+
+def test_frozen_partition_matches_the_backend_varclus_ace_selects() -> None:
+    """Replay the frozen partition with the backend ``VarClusACE()`` selects.
+
+    The JSON oracle stays ``backend="python"`` and its numbers are not
+    replaced. This replay passes ``backend="auto"``. At or below 3,000 rows
+    and 16 columns that choice is the Rust pair-dot kernel. Above either
+    limit it is NumPy BLAS. Every matrix in this fixture is inside the Rust
+    limit, so the run uses Rust.
+    """
+    assert _RUST_GRAM_MAX_ROWS == 3_000
+    assert _RUST_GRAM_MAX_COLUMNS == 16
+    assert native_available()
+
+    document = _document()
+    rtol = document["comparison"]["rtol"]
+    atol = document["comparison"]["atol"]
+    used: set[str] = set()
+
+    for case in document["cases"]:
+        values = np.asarray(case["X"], dtype=np.float64)
+        rows, cols = values.shape
+        selected = "rust" if prefer_rust_gram(rows, cols) else "python"
+        assert rows <= _RUST_GRAM_MAX_ROWS
+        assert cols <= _RUST_GRAM_MAX_COLUMNS
+        assert selected == "rust"
+
+        jobs: list[tuple[str | None, dict]] = []
+        if "qualities" in case:
+            jobs.extend((quality, case["qualities"][quality]) for quality in case["qualities"])
+        else:
+            jobs.append((None, case["expected"]))
+            jobs.extend(
+                (quality, case["expected"]) for quality in case.get("qualities_agree", [])
+            )
+
+        for quality, expected in jobs:
+            overrides: dict[str, object] = {"backend": "auto"}
+            if quality is not None:
+                overrides["quality"] = quality
+            model = _fit(case, **overrides)
+            assert model.backend_reason is not None
+            assert "Rust" in model.backend_reason
+            _assert_frozen(model, expected, rtol=rtol, atol=atol, backend=selected)
+            used.add(model.backend)
+
+    assert used == {"rust"}
 
 
 def test_cluster_variables_matches_frozen_output() -> None:
