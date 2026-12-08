@@ -5,14 +5,47 @@ from __future__ import annotations
 import argparse
 import json
 import platform
-import resource
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+import varclus_ace
 from varclus_ace import MixedDataEncoder, VarClusACE
+
+
+def git_commit() -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return completed.stdout.strip() or None
+
+
+def peak_rss_mb() -> tuple[float | None, str]:
+    try:
+        import resource
+    except ImportError:
+        try:
+            import psutil
+        except ImportError:
+            return None, "unavailable"
+        rss = psutil.Process().memory_info().rss / (1024.0 * 1024.0)
+        return float(rss), "current_rss_psutil"
+
+    raw = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    if sys.platform == "darwin":
+        return raw / (1024.0 * 1024.0), "peak_rss_resource"
+    return raw / 1024.0, "peak_rss_resource"
 
 
 def make_data(rows: int, numeric: int, categorical: int, seed: int):
@@ -37,25 +70,27 @@ def make_data(rows: int, numeric: int, categorical: int, seed: int):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rows", type=int, default=100_000)
-    parser.add_argument("--numeric", type=int, default=12)
-    parser.add_argument("--categorical", type=int, default=8)
-    parser.add_argument("--n-jobs", type=int, default=-1)
+    parser.add_argument("--numeric", type=int, default=120)
+    parser.add_argument("--categorical", type=int, default=30)
+    parser.add_argument("--n-jobs", type=int, default=None)
+    parser.add_argument("--optimization", choices=["auto", "fast", "balanced", "thorough"], default="auto")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
     X, y = make_data(args.rows, args.numeric, args.categorical, args.seed)
 
-    encoder = MixedDataEncoder(optimization="fast", n_jobs=args.n_jobs, random_state=args.seed)
+    encoder = MixedDataEncoder(optimization=args.optimization, n_jobs=args.n_jobs, random_state=args.seed)
     start = time.perf_counter()
     encoded = encoder.fit_transform(X, y)
     preprocessing_seconds = time.perf_counter() - start
 
-    selector = VarClusACE(optimization="fast", n_jobs=args.n_jobs, random_state=args.seed)
+    selector = VarClusACE(optimization=args.optimization, n_jobs=args.n_jobs, random_state=args.seed)
     start = time.perf_counter()
     selected = selector.fit_transform(X, y)
     total_seconds = time.perf_counter() - start
 
+    memory_mb, memory_metric = peak_rss_mb()
     result = {
         "rows": args.rows,
         "numeric_features": args.numeric,
@@ -67,10 +102,20 @@ def main():
         "rows_features_per_second_preprocessing": args.rows
         * (args.numeric + args.categorical)
         / preprocessing_seconds,
-        "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+        "memory_mb": memory_mb,
+        "memory_metric": memory_metric,
         "python": platform.python_version(),
+        "package_version": varclus_ace.__version__,
+        "git_commit": git_commit(),
         "platform": platform.platform(),
-        "n_jobs": args.n_jobs,
+        "requested_n_jobs": args.n_jobs,
+        "resolved_n_jobs": encoder.n_jobs_,
+        "optimization_requested": args.optimization,
+        "optimization_resolved": encoder.optimization_,
+        "quality_resolved": selector.quality_,
+        "clustering_sample_rows": selector.clustering_sample_rows_,
+        "backend": selector.backend_,
+        "timings_seconds": selector.timings_,
         "selected_features": selector.selected_features_.tolist(),
     }
     print(json.dumps(result, indent=2))

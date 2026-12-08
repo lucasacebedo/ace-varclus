@@ -75,17 +75,9 @@ Project relevance:
 
 The current `varclus-ace` hierarchy is divisive and uses a second-eigenvalue split rule, quartimax-style two-axis initialization, reassignment, and a sum-of-leading-eigenvalues local objective. It is not the same algorithm as ClustOfVar.
 
-### SAS PROC VARCLUS
+### Clustering options
 
-SAS/STAT 15.1, The VARCLUS Procedure, is the external reference for disjoint variable clusters, centroid or principal components, correlation or covariance, `MAXEIGEN`, `PROPORTION`, and observation scoring.
-
-Project relevance:
-
-- names the component, matrix, stopping rule, and scoring options now present on the Python reference;
-- supplies the `MAXEIGEN` / `PROPORTION` combination those options follow;
-- does not, by itself, establish numerical agreement.
-
-The default call is still principal-component correlation and divides by $n$. The written comparison is [PROC VARCLUS gap](../PROC_VARCLUS_GAP.md).
+Centroid and principal components, correlation and covariance, the second-eigenvalue limit, the explained-variance proportion, and observation scoring are documented in [Clustering options](../CLUSTERING_OPTIONS.md). The default call is still principal-component correlation and divides by $n$.
 
 ## Rotation and component interpretation
 

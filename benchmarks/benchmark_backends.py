@@ -70,8 +70,9 @@ def main() -> None:
     results = [measure(X, "python", args.repeats), measure(X, "rust", args.repeats)]
 
     info = gpu_info()
-    if info["available"]:
-        results.append(measure(X, "gpu", args.repeats))
+    # Always benchmark the GPU request. On machines without a usable adapter this
+    # verifies the production fallback path and reports the actual CPU backend.
+    results.append(measure(X, "gpu", args.repeats))
 
     baseline = float(results[0]["median_seconds"])
     for item in results:

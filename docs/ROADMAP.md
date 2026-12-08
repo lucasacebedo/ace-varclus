@@ -12,7 +12,7 @@ Current line:
 - symmetric upper-triangle CPU optimization;
 - wgpu/WGSL GPU correlation;
 - automatic Rust/GPU planner;
-- strict GPU mode;
+- resilient GPU preference with automatic CPU fallback;
 - NumPy reference/fallback;
 - backend/device/fallback telemetry;
 - cross-platform source builds and wheel workflow.
@@ -102,3 +102,8 @@ Requires:
 - distributed sufficient statistics;
 - online drift updates;
 - learning from repeated model-development pipelines without contaminating validation.
+
+
+## Performance prioritization rule
+
+Further native work is benchmark-gated. Use `VarClusACE.timings_` on representative datasets and move the dominant stage first. After the 0.4.0a4 debug/fast-path work, the primary candidate is preprocessing sufficient-statistics and categorical/numeric coding; additional GPU surface area is secondary unless measurements show otherwise.

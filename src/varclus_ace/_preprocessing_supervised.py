@@ -71,12 +71,13 @@ class _SupervisedMixin:
             full_encoding=np.asarray(best["full_encoding"], dtype=np.float64),
             unknown_encoding=np.asarray(best["unknown_encoding"], dtype=np.float64),
             missing_bin_index=missing_bin_index,
+            category_values_prefixed=category_to_bin is not None,
             diagnostics=diagnostics,
         )
         oof = np.asarray(best["oof"], dtype=np.float64)
         if oof.ndim == 1:
             oof = oof[:, None]
-        return state, oof, float(best["loss"])
+        return state, oof, float(best.get("selection_loss", best["loss"]))
 
     def _fit_binary_codes(
         self,
@@ -237,12 +238,13 @@ class _SupervisedMixin:
                 "oof": oof,
                 "full_encoding": full_map,
                 "unknown_encoding": np.asarray([global_mean]),
-                "loss": relative_loss,
+                "loss": mse,
+                "selection_loss": relative_loss,
                 "raw_loss": mse,
                 "baseline_loss": baseline_mse,
                 "quality": max(0.0, 1.0 - relative_loss),
             }
-            if best is None or candidate["loss"] < best["loss"]:
+            if best is None or candidate["selection_loss"] < best["selection_loss"]:
                 best = candidate
 
         assert best is not None

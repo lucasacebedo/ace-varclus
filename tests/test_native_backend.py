@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+import varclus_ace._backend as backend_mod
 from varclus_ace import VarClusACE, gpu_info, native_available, native_version
 from varclus_ace.clustering import cluster_variables
 
@@ -15,7 +16,7 @@ def _matrix(rows: int = 500, cols: int = 12, seed: int = 91) -> np.ndarray:
 
 def test_native_extension_is_built_in_package_ci():
     assert native_available()
-    assert native_version() == "0.4.0-alpha.1"
+    assert native_version() == "0.4.0-alpha.4"
 
 
 def test_rust_correlation_matches_python_reference():
@@ -70,13 +71,16 @@ def test_gpu_info_has_stable_schema():
     assert isinstance(info["available"], bool)
 
 
-def test_strict_gpu_mode_fails_when_no_hardware_adapter():
+def test_explicit_gpu_mode_falls_back_to_cpu_when_no_hardware_adapter():
     info = gpu_info()
     if info["available"]:
         pytest.skip("CI/runtime exposes a real GPU adapter.")
     X = _matrix(rows=100, cols=6)
-    with pytest.raises(RuntimeError, match="No usable GPU"):
-        cluster_variables(X, quality="fast", backend="gpu")
+    model = cluster_variables(X, quality="fast", backend="gpu")
+
+    assert model.backend in {"rust", "python"}
+    assert model.backend_reason is not None
+    assert "GPU unavailable" in model.backend_reason
 
 
 def test_gpu_correlation_matches_reference_when_hardware_available():
@@ -96,3 +100,71 @@ def test_gpu_correlation_matches_reference_when_hardware_available():
         rtol=2e-4,
         atol=2e-4,
     )
+
+
+def test_broken_rust_backend_is_attempted_once_then_falls_back_to_numpy(monkeypatch):
+    class BrokenNative:
+        def __init__(self):
+            self.calls = 0
+
+        def correlation_cpu(self, values):
+            self.calls += 1
+            raise RuntimeError("synthetic Rust failure")
+
+    fake = BrokenNative()
+    monkeypatch.setattr(backend_mod, "_native", fake)
+    X = _matrix(rows=120, cols=7)
+
+    corr, decision = backend_mod.correlation_matrix(X, backend="rust")
+
+    assert fake.calls == 1
+    assert decision.actual == "python"
+    assert "Rust backend failed" in decision.reason
+    assert "NumPy CPU fallback" in decision.reason
+    np.testing.assert_allclose(corr, backend_mod._python_correlation(X))
+
+
+def test_nonfinite_native_correlation_is_rejected_and_falls_back(monkeypatch):
+    class NonFiniteNative:
+        def correlation_cpu(self, values):
+            cols = values.shape[1]
+            return np.full((cols, cols), np.nan)
+
+    monkeypatch.setattr(backend_mod, "_native", NonFiniteNative())
+    X = _matrix(rows=100, cols=6)
+
+    corr, decision = backend_mod.correlation_matrix(X, backend="rust")
+
+    assert decision.actual == "python"
+    assert "non-finite" in decision.reason
+    assert np.isfinite(corr).all()
+
+
+def test_gpu_runtime_failure_falls_back_to_rust_cpu(monkeypatch):
+    class BrokenGpuNative:
+        def gpu_info(self):
+            return True, "fake-gpu", "fake", "discrete"
+
+        def correlation_gpu(self, values):
+            raise RuntimeError("synthetic GPU failure")
+
+        def correlation_cpu(self, values):
+            return backend_mod._python_correlation(values)
+
+    monkeypatch.setattr(backend_mod, "_native", BrokenGpuNative())
+    X = _matrix(rows=150, cols=8)
+
+    corr, decision = backend_mod.correlation_matrix(X, backend="gpu")
+
+    assert decision.actual == "rust"
+    assert "GPU attempt failed" in decision.reason
+    assert "Rust CPU fallback" in decision.reason
+    np.testing.assert_allclose(corr, backend_mod._python_correlation(X))
+
+
+def test_python_correlation_of_zero_rows_is_identity():
+    X = np.empty((0, 5), dtype=np.float64)
+    corr, decision = backend_mod.correlation_matrix(X, backend="python")
+
+    assert decision.actual == "python"
+    np.testing.assert_array_equal(corr, np.eye(5))

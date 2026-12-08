@@ -52,9 +52,6 @@ pub fn discover_gpu() -> Result<GpuInfo, String> {
 }
 
 pub fn correlation(data: &[f32], rows: usize, cols: usize) -> Result<Vec<f32>, String> {
-    if rows > u32::MAX as usize || cols > u32::MAX as usize {
-        return Err("GPU correlation supports at most u32::MAX rows/columns.".to_string());
-    }
     if cols == 0 {
         return Ok(Vec::new());
     }
@@ -83,25 +80,26 @@ async fn correlation_async(data: &[f32], rows: usize, cols: usize) -> Result<Vec
 
     let info = adapter.get_info();
     if info.device_type == wgpu::DeviceType::Cpu {
-        return Err("Strict GPU execution rejected a CPU graphics adapter.".to_string());
+        return Err("GPU execution rejected a CPU graphics adapter.".to_string());
     }
 
-    let input_bytes = std::mem::size_of_val(data) as u64;
+    let rows_u32 = u32::try_from(rows)
+        .map_err(|_| "GPU correlation supports at most u32::MAX rows.".to_string())?;
+    let cols_u32 = u32::try_from(cols)
+        .map_err(|_| "GPU correlation supports at most u32::MAX columns.".to_string())?;
+    let input_bytes = u64::try_from(std::mem::size_of_val(data))
+        .map_err(|_| "GPU input byte size overflow.".to_string())?;
     let output_len = cols
         .checked_mul(cols)
         .ok_or_else(|| "Correlation matrix size overflow.".to_string())?;
-    let output_bytes = output_len
-        .checked_mul(std::mem::size_of::<f32>())
-        .ok_or_else(|| "Correlation matrix byte size overflow.".to_string())?
-        as u64;
-
-    let limits = adapter.limits();
-    let max_storage = limits.max_storage_buffer_binding_size as u64;
-    if input_bytes > max_storage || output_bytes > max_storage {
-        return Err(format!(
-            "GPU storage-buffer limit exceeded (input={input_bytes}, output={output_bytes}, max={max_storage})."
-        ));
-    }
+    let output_len_u32 = u32::try_from(output_len)
+        .map_err(|_| "GPU correlation output has more than u32::MAX elements.".to_string())?;
+    let output_bytes = u64::try_from(
+        output_len
+            .checked_mul(std::mem::size_of::<f32>())
+            .ok_or_else(|| "Correlation matrix byte size overflow.".to_string())?,
+    )
+    .map_err(|_| "Correlation matrix byte size exceeds u64.".to_string())?;
 
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
@@ -110,6 +108,26 @@ async fn correlation_async(data: &[f32], rows: usize, cols: usize) -> Result<Vec
         })
         .await
         .map_err(|error| format!("Failed to create GPU device: {error}"))?;
+
+    let limits = device.limits();
+    let max_storage = limits.max_storage_buffer_binding_size;
+    let max_buffer = limits.max_buffer_size;
+    if input_bytes > max_storage
+        || output_bytes > max_storage
+        || input_bytes > max_buffer
+        || output_bytes > max_buffer
+    {
+        return Err(format!(
+            "GPU buffer limit exceeded (input={input_bytes}, output={output_bytes}, max_storage={max_storage}, max_buffer={max_buffer})."
+        ));
+    }
+    let workgroups = output_len_u32.div_ceil(256);
+    if workgroups > limits.max_compute_workgroups_per_dimension {
+        return Err(format!(
+            "GPU workgroup limit exceeded (required={workgroups}, max={}).",
+            limits.max_compute_workgroups_per_dimension
+        ));
+    }
 
     let input_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("varclus-ace-input"),
@@ -132,9 +150,9 @@ async fn correlation_async(data: &[f32], rows: usize, cols: usize) -> Result<Vec
     });
 
     let params = Params {
-        rows: rows as u32,
-        cols: cols as u32,
-        total: output_len as u32,
+        rows: rows_u32,
+        cols: cols_u32,
+        total: output_len_u32,
         _pad: 0,
     };
     let params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -187,7 +205,6 @@ async fn correlation_async(data: &[f32], rows: usize, cols: usize) -> Result<Vec
         });
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        let workgroups = (output_len as u32).div_ceil(256);
         pass.dispatch_workgroups(workgroups, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&output_buffer, 0, &staging_buffer, 0, output_bytes);

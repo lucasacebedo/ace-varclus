@@ -36,21 +36,17 @@ The repository does not redistribute third-party PDFs unless their license expli
 8. Audigier, V., Husson, F., and Josse, J. (2016), **A Principal Components Method to Impute Missing Values for Mixed Data**  
    Publisher and bibliographic databases should be used according to institutional access.
 
-9. SAS Institute Inc., **SAS/STAT 15.1 User's Guide: The VARCLUS Procedure**  
-   https://support.sas.com/documentation/onlinedoc/stat/151/varclus.pdf  
-   Consulted 2026-12-07. This is the external specification for the centroid, covariance, PROPORTION, and scoring options. It is not evidence that `varclus-ace` reproduces PROC VARCLUS. See [PROC VARCLUS gap](../PROC_VARCLUS_GAP.md).
-
 ## Rotation
 
-10. Neuhaus, J. O. and Wrigley, C. (1954), **Application of the Quartimax Method of Rotation to Thurstone's Primary Mental Abilities Study**  
+9. Neuhaus, J. O. and Wrigley, C. (1954), **Application of the Quartimax Method of Rotation to Thurstone's Primary Mental Abilities Study**  
    DOI: https://doi.org/10.1007/BF02289011
 
-11. Kaiser, H. F. (1958), **The Varimax Criterion for Analytic Rotation in Factor Analysis**  
+10. Kaiser, H. F. (1958), **The Varimax Criterion for Analytic Rotation in Factor Analysis**  
     DOI: https://doi.org/10.1007/BF02289233
 
 ## Numerical linear algebra
 
-12. Golub, G. H. and Van Loan, C. F. (2013), **Matrix Computations**, 4th edition, Johns Hopkins University Press.
+11. Golub, G. H. and Van Loan, C. F. (2013), **Matrix Computations**, 4th edition, Johns Hopkins University Press.
 
 ## Source-use boundary
 

@@ -49,7 +49,7 @@ Each variable is assigned to the rotated axis with the larger absolute component
 
 Given current clusters $L$ and $R$, each variable receives a squared-correlation score against both leading cluster components. The variable is provisionally assigned to the larger score.
 
-This step repeats until assignments stabilize or 30 outer iterations are reached.
+This step repeats until assignments stabilize. `fast` stops after 4 passes and `balanced` after 10. `exact` may continue for 30 passes.
 
 ## Local objective search
 
@@ -63,11 +63,11 @@ A larger value means that the two resulting clusters are jointly better summariz
 
 ### `fast`
 
-Uses nearest-component reassignment only.
+Uses nearest-component reassignment only, for at most 4 passes.
 
 ### `balanced`
 
-Adds single-variable move evaluation for the most ambiguous features. The candidate budget is approximately $2\sqrt{m}$ with a minimum of eight, where $m$ is the split-cluster size.
+Uses the same nearest-component reassignment, for at most 10 passes, and then verifies a bounded set of ambiguous single-variable moves.
 
 ### `exact`
 
@@ -145,16 +145,20 @@ The current reference implementation recomputes eigensystems rather than applyin
 
 Clustering itself uses only the encoded-feature correlation structure. The target influences the representation through cross-fitted encoding and influences representative ranking through out-of-fold predictive quality. The final score is therefore supervised without directly inserting the target into the eigensolver objective.
 
-## PROC VARCLUS options
+## Clustering options
 
 The default call remains principal-component correlation with second-eigenvalue threshold 1. `_safe_correlation` divides by $n$. On that path, `variance_proportion` is $\lambda_1$ divided by cluster size and does not decide a split. That output is frozen by `tests/fixtures/cluster_variables_parity.json`.
 
-Optional arguments add the remaining PROC VARCLUS controls without moving that default:
+Optional arguments add the remaining controls without moving that default:
 
 - `component="centroid"` uses the normalized vector of ones for assignment, $R^2$, explained variance, and scores;
 - `matrix="covariance"` clusters the centered Gram matrix divided by $n$, and takes the default second-eigenvalue limit from the average variance;
-- `proportion` stops on explained variance, alone or after `MAXEIGEN`, as SAS states the combination;
+- `proportion` stops on explained variance, alone or after the second-eigenvalue test;
 - `max_clusters` still caps the number of clusters;
 - `score_observations` applies the fitted coefficients to new rows. `transform` still returns selected columns.
 
-`VarClusACE()` keeps `component="principal"`, `matrix="correlation"`, and `proportion=None`. The comparison with SAS, including the divisor and the `max_clusters` exception, is [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+`VarClusACE()` keeps `component="principal"`, `matrix="correlation"`, and `proportion=None`. The written comparison, including the divisor and the `max_clusters` exception, is [Clustering options](CLUSTERING_OPTIONS.md).
+
+## Performance semantics
+
+`fast` uses vectorized reassignment only, capped at four rounds. `balanced` uses the same vectorized scoring but retains objective verification for a bounded set of ambiguous variables, capped at ten outer rounds. `exact` verifies all legal moves and is intended for small reference studies rather than interactive experimentation.
