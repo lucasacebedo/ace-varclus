@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0a1 - 2026-12-09
+
+- Supervised representative selection now combines cluster structure, existing OOF predictive quality, and sequential incremental residual contribution.
+- Adds `complementarity_weight="auto"` and per-feature `incremental_score` diagnostics.
+- Unsupervised selection keeps complementarity disabled.
+- The incremental criterion is a low-cost approximation to conditional/complementary relevance; it does not claim to estimate full conditional mutual information.
+
 ## Unreleased
 
 - Described split controls with this library's names. The default remains principal-component correlation with second-eigenvalue threshold 1. The internal controls are `second_eigenvalue_active` and `second_eigenvalue_limit`.

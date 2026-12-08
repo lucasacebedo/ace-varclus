@@ -124,6 +124,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         max_clusters: int | None = None,
         representatives_per_cluster: int | str = "auto",
         supervised_weight: float | str = "auto",
+        complementarity_weight: float | str = "auto",
         quality: str = "auto",
         backend: str = "auto",
         component: str = "principal",
@@ -154,6 +155,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.max_clusters = max_clusters
         self.representatives_per_cluster = representatives_per_cluster
         self.supervised_weight = supervised_weight
+        self.complementarity_weight = complementarity_weight
         self.quality = quality
         self.backend = backend
         self.component = component
@@ -312,7 +314,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         clustering_seconds = time.perf_counter() - clustering_started
 
         selection_started = time.perf_counter()
-        self._select_representatives(y)
+        self._select_representatives(y, representative_matrix)
         selection_seconds = time.perf_counter() - selection_started
 
         output_started = time.perf_counter()
@@ -465,7 +467,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             proportion=model.proportion,
         )
 
-    def _select_representatives(self, y: Any | None) -> None:
+    def _select_representatives(
+        self,
+        y: Any | None,
+        representative_matrix: np.ndarray,
+    ) -> None:
         table = self.cluster_model_.feature_table.copy()
         quality = np.nan_to_num(
             self.preprocessor_.original_feature_quality_,
@@ -498,15 +504,67 @@ class VarClusACE(TransformerMixin, BaseEstimator):
 
         selected: list[int] = []
         representatives: dict[int, int] = {}
-        for cluster_id, group in table.groupby("cluster", sort=True):
-            cluster_id = int(cluster_id)
+        incremental_scores: dict[int, float] = {}
+        complementarity_weight = self._resolve_complementarity_weight(
+            y,
+            signal_strength,
+        )
+        residual_state = self._prepare_incremental_residual(
+            representative_matrix,
+            y,
+            table,
+        )
+
+        grouped = {
+            int(cluster_id): group.copy()
+            for cluster_id, group in table.groupby("cluster", sort=True)
+        }
+        cluster_order = sorted(
+            grouped,
+            key=lambda cluster_id: (
+                float(grouped[cluster_id]["predictive_score"].max()),
+                float(grouped[cluster_id]["selection_score"].max()),
+            ),
+            reverse=True,
+        )
+        for cluster_id in cluster_order:
+            group = grouped[cluster_id]
             n_keep = self._resolve_representatives_for_cluster(cluster_id, group)
             representatives[cluster_id] = n_keep
-            chosen = group.sort_values(
-                ["selection_score", "rs_ratio", "feature_index"],
-                ascending=[False, True, True],
-            ).head(n_keep)
-            selected.extend(chosen["feature_index"].astype(int).tolist())
+            remaining = group.copy()
+            for _ in range(n_keep):
+                if remaining.empty:
+                    break
+                candidate_indices = remaining["feature_index"].to_numpy(dtype=int)
+                incremental = self._incremental_scores(
+                    residual_state,
+                    candidate_indices,
+                )
+                base = remaining["selection_score"].to_numpy(dtype=float)
+                combined = (
+                    (1.0 - complementarity_weight) * base
+                    + complementarity_weight * incremental
+                )
+                order = np.lexsort(
+                    (
+                        remaining["feature_index"].to_numpy(dtype=int),
+                        remaining["rs_ratio"].to_numpy(dtype=float),
+                        -combined,
+                    )
+                )
+                chosen_position = int(order[0])
+                chosen_index = int(candidate_indices[chosen_position])
+                selected.append(chosen_index)
+                incremental_scores[chosen_index] = float(
+                    incremental[chosen_position]
+                )
+                self._update_incremental_residual(
+                    residual_state,
+                    chosen_index,
+                )
+                remaining = remaining.loc[
+                    remaining["feature_index"] != chosen_index
+                ]
 
         selected = sorted(set(selected))
         if not selected and self.active_feature_indices_.size:
@@ -542,6 +600,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             else self.selected_encoded_features_.copy()
         )
 
+        table["incremental_score"] = (
+            table["feature_index"].map(incremental_scores).fillna(0.0)
+        )
+        table["complementarity_weight"] = float(complementarity_weight)
         table["status"] = [
             self.feature_status_[int(index)]
             for index in table["feature_index"].to_numpy(dtype=int)
@@ -564,6 +626,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
                 "predictive_score": predictive_score[rejected_indices],
                 "structural_score": 0.0,
                 "selection_score": 0.0,
+                "incremental_score": 0.0,
+                "complementarity_weight": float(complementarity_weight),
                 "status": self.feature_status_[rejected_indices],
                 "eligible": False,
                 "selected": False,
@@ -615,6 +679,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "proportion": self.cluster_model_.proportion,
             "representatives_per_cluster": representatives,
             "supervised_weight": weight,
+            "complementarity_weight": complementarity_weight,
             "signal_strength": signal_strength,
         }
         self.diagnostics_ = {
@@ -644,6 +709,121 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "gpu_used": bool(self.gpu_used_),
             "output": self.output,
         }
+
+    def _resolve_complementarity_weight(
+        self,
+        y: Any | None,
+        signal_strength: float,
+    ) -> float:
+        if self.complementarity_weight != "auto":
+            value = float(self.complementarity_weight)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(
+                    "complementarity_weight must be in [0, 1] or 'auto'."
+                )
+            return value
+        if (
+            y is None
+            or self.preprocessor_.target_type_ != "binary"
+            or signal_strength <= 0.0
+        ):
+            return 0.0
+        return float(0.15 + 0.20 * signal_strength)
+
+    def _prepare_incremental_residual(
+        self,
+        representative_matrix: np.ndarray,
+        y: Any | None,
+        table: pd.DataFrame,
+    ) -> dict[str, Any] | None:
+        if (
+            y is None
+            or self.preprocessor_.target_type_ != "binary"
+            or table.empty
+        ):
+            return None
+        target = np.asarray(y)
+        classes = np.unique(target)
+        if classes.size != 2:
+            return None
+        target_binary = (target == classes[-1]).astype(np.float64)
+        n_rows = len(target_binary)
+        sample_size = min(n_rows, 20_000)
+        if sample_size < n_rows:
+            rng = np.random.default_rng(self.random_state)
+            positives = np.flatnonzero(target_binary == 1.0)
+            negatives = np.flatnonzero(target_binary == 0.0)
+            n_pos = max(1, int(round(sample_size * len(positives) / n_rows)))
+            n_pos = min(n_pos, len(positives))
+            n_neg = min(sample_size - n_pos, len(negatives))
+            indices = np.concatenate(
+                [
+                    rng.choice(positives, size=n_pos, replace=False),
+                    rng.choice(negatives, size=n_neg, replace=False),
+                ]
+            )
+            indices.sort()
+        else:
+            indices = np.arange(n_rows)
+
+        feature_indices = table["feature_index"].to_numpy(dtype=int)
+        values = np.asarray(
+            representative_matrix[np.ix_(indices, feature_indices)],
+            dtype=np.float64,
+        )
+        means = values.mean(axis=0)
+        scales = values.std(axis=0)
+        scales = np.where(scales > _EPS, scales, 1.0)
+        values = (values - means) / scales
+        target_sample = target_binary[indices]
+        target_sample -= target_sample.mean()
+        target_scale = target_sample.std()
+        if target_scale <= _EPS:
+            return None
+        residual = target_sample / target_scale
+        positions = {
+            int(feature_index): position
+            for position, feature_index in enumerate(feature_indices)
+        }
+        return {
+            "values": values,
+            "positions": positions,
+            "residual": residual,
+        }
+
+    @staticmethod
+    def _incremental_scores(
+        state: dict[str, Any] | None,
+        feature_indices: np.ndarray,
+    ) -> np.ndarray:
+        if state is None or feature_indices.size == 0:
+            return np.zeros(len(feature_indices), dtype=np.float64)
+        positions = np.asarray(
+            [state["positions"][int(index)] for index in feature_indices],
+            dtype=np.int64,
+        )
+        values = state["values"][:, positions]
+        residual = state["residual"]
+        scores = np.abs(values.T @ residual) / max(len(residual), 1)
+        return np.clip(scores, 0.0, 1.0)
+
+    @staticmethod
+    def _update_incremental_residual(
+        state: dict[str, Any] | None,
+        feature_index: int,
+    ) -> None:
+        if state is None:
+            return
+        position = state["positions"].get(int(feature_index))
+        if position is None:
+            return
+        values = state["values"][:, int(position)]
+        denominator = float(values @ values)
+        if denominator <= _EPS:
+            return
+        residual = state["residual"]
+        coefficient = float(values @ residual) / denominator
+        state["residual"] = residual - coefficient * values
 
     def _predictive_scores(
         self,
@@ -837,6 +1017,12 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             if not 0.0 <= value <= 1.0:
                 raise ValueError(
                     "supervised_weight must be in [0, 1] or 'auto'."
+                )
+        if self.complementarity_weight != "auto":
+            value = float(self.complementarity_weight)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(
+                    "complementarity_weight must be in [0, 1] or 'auto'."
                 )
         if (
             self.clustering_sample_size != "auto"

@@ -16,7 +16,7 @@ def _matrix(rows: int = 500, cols: int = 12, seed: int = 91) -> np.ndarray:
 
 def test_native_extension_is_built_in_package_ci():
     assert native_available()
-    assert native_version() == "0.4.0-alpha.5"
+    assert native_version() == "0.5.0-alpha.1"
 
 
 def test_rust_correlation_matches_python_reference():

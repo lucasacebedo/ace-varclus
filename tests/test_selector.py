@@ -131,3 +131,33 @@ def test_invalid_integer_selector_parameters_fail_early():
         selector = VarClusACE(optimization="fast", quality="fast", n_jobs=1, **kwargs)
         with np.testing.assert_raises(ValueError):
             selector.fit(X, y)
+
+
+def test_supervised_selection_reports_incremental_complementarity():
+    X, y = _correlated_mixed_frame(n=900, seed=33)
+    rng = np.random.default_rng(33)
+    X["incremental_signal"] = (
+        (rng.normal(size=len(X)) > 0).astype(float)
+        + 0.8 * y
+        + rng.normal(scale=0.15, size=len(X))
+    )
+    selector = VarClusACE(
+        optimization="fast",
+        quality="fast",
+        n_jobs=1,
+        random_state=33,
+    )
+    selector.fit(X, y)
+    diagnostics = selector.feature_diagnostics()
+    assert "incremental_score" in diagnostics.columns
+    assert "complementarity_weight" in diagnostics.columns
+    assert selector.best_params_["complementarity_weight"] > 0.0
+    selected = diagnostics.loc[diagnostics["selected"]]
+    assert (selected["incremental_score"] >= 0.0).all()
+
+
+def test_unsupervised_selection_disables_complementarity():
+    X, _ = _correlated_mixed_frame(n=300)
+    selector = VarClusACE(optimization="fast", quality="fast", n_jobs=1)
+    selector.fit(X)
+    assert selector.best_params_["complementarity_weight"] == 0.0
