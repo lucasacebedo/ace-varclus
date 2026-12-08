@@ -8,6 +8,7 @@ import numpy as np
 
 _MISSING = "__ACE_MISSING__"
 _RARE = "__ACE_RARE__"
+_VALUE_PREFIX = "__ACE_VALUE__:"
 _EPS = np.finfo(np.float64).eps
 
 @dataclass
@@ -27,4 +28,5 @@ class _FeatureState:
     scale: float | None = None
     add_missing_indicator: bool = False
     missing_bin_index: int | None = None
+    category_values_prefixed: bool = False
     diagnostics: dict[str, Any] | None = None

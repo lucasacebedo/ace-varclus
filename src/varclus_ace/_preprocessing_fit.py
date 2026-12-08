@@ -18,6 +18,10 @@ class _FitMixin:
         self._validate_params()
         validate_data(self, X, reset=True, skip_check_array=True)
         frame = self._to_frame(X, fitting=True)
+        if len(frame) == 0:
+            raise ValueError("X must contain at least one training row.")
+        if frame.shape[1] == 0:
+            raise ValueError("X must contain at least one feature column.")
         self.n_features_in_ = frame.shape[1]
         self.feature_names_in_ = np.asarray(frame.columns, dtype=object)
         self.output_dtype_ = np.dtype(self.output_dtype)
@@ -37,6 +41,7 @@ class _FitMixin:
         feature_kinds = self._infer_feature_kinds(frame)
         self.feature_kinds_ = feature_kinds
         self.optimization_ = self._resolve_optimization(len(frame), frame.shape[1])
+        self.n_jobs_ = self._resolve_n_jobs(len(frame), frame.shape[1])
         tasks = [
             delayed(self._fit_feature)(
                 frame[name],
@@ -49,7 +54,7 @@ class _FitMixin:
             )
             for name in frame.columns
         ]
-        results = Parallel(n_jobs=self.n_jobs, prefer="threads")(tasks)
+        results = Parallel(n_jobs=self.n_jobs_, prefer="threads")(tasks)
         self.feature_states_ = [item[0] for item in results]
         self.feature_names_out_ = np.asarray(
             [name for state in self.feature_states_ for name in state.output_names],
@@ -68,6 +73,7 @@ class _FitMixin:
             "requested_mode": self.requested_mode_,
             "fallback_reason": self.fallback_reason_,
             "optimization": self.optimization_,
+            "n_jobs": self.n_jobs_,
             "cv": self.n_folds_,
             "features": {
                 state.name: {
@@ -79,10 +85,19 @@ class _FitMixin:
                 for state in self.feature_states_
             },
         }
+        if not return_oof:
+            return np.empty((len(frame), 0), dtype=self.output_dtype_)
         blocks = [item[1] for item in results]
         if not blocks:
             return np.empty((len(frame), 0), dtype=self.output_dtype_)
-        return np.column_stack(blocks).astype(self.output_dtype_, copy=False)
+        width = sum(block.shape[1] for block in blocks)
+        output = np.empty((len(frame), width), dtype=self.output_dtype_)
+        offset = 0
+        for block in blocks:
+            block_width = block.shape[1]
+            output[:, offset : offset + block_width] = block
+            offset += block_width
+        return output
 
     def _fallback_if_cross_fitting_is_not_viable(
         self,
@@ -136,7 +151,12 @@ class _FitMixin:
         return_oof: bool,
     ) -> tuple[_FeatureState, np.ndarray]:
         if self.mode_ == "unsupervised":
-            return self._fit_unsupervised_feature(series, name, kind)
+            return self._fit_unsupervised_feature(
+                series,
+                name,
+                kind,
+                return_output=return_oof,
+            )
         if y is None or fold_ids is None:
             raise RuntimeError("Supervised encoding requires a target and fold assignments.")
 
@@ -183,13 +203,15 @@ class _FitMixin:
 
         if return_oof:
             return state, oof
-        return state, self._transform_feature(series, state)
+        return state, np.empty((len(series), 0), dtype=self.output_dtype_)
 
     def _fit_unsupervised_feature(
         self,
         series: pd.Series,
         name: str,
         kind: str,
+        *,
+        return_output: bool,
     ) -> tuple[_FeatureState, np.ndarray]:
         if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
@@ -213,7 +235,11 @@ class _FitMixin:
             if add_indicator:
                 blocks.append(missing.astype(np.float64))
                 names.append(f"{name}__missing")
-            output = np.column_stack(blocks)
+            output = (
+                np.column_stack(blocks)
+                if return_output
+                else np.empty((len(series), 0), dtype=self.output_dtype_)
+            )
             quality = float(np.var(transformed))
             state = _FeatureState(
                 name=name,
@@ -234,7 +260,11 @@ class _FitMixin:
         counts = np.bincount(codes, minlength=n_bins).astype(np.float64)
         frequencies = (counts + 1.0) / (counts.sum() + n_bins)
         log_frequency = np.log(frequencies)
-        output = log_frequency[codes][:, None]
+        output = (
+            log_frequency[codes][:, None]
+            if return_output
+            else np.empty((len(series), 0), dtype=self.output_dtype_)
+        )
         entropy = -float(
             np.sum(frequencies * np.log(np.clip(frequencies, _EPS, 1.0)))
         )
@@ -247,6 +277,7 @@ class _FitMixin:
             quality=entropy,
             smoothing=1.0,
             category_to_bin=mapping,
+            category_values_prefixed=True,
             full_encoding=log_frequency,
             unknown_encoding=np.asarray([np.log(1.0 / (counts.sum() + n_bins))]),
             diagnostics={"missing_bin": _MISSING in mapping},

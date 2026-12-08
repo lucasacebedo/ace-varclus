@@ -92,7 +92,7 @@ The correlation-like matrix is
 R=\frac1n Z^\top Z.
 ```
 
-The divisor is the number of rows, $n$, not $n-1$. `_safe_correlation` and the Python reference path used by `cluster_variables` both use this formula. It is not claimed to match the SAS `VARDEF=DF` default. See [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+The divisor is the number of rows, $n$, not $n-1$. `_safe_correlation` and the Python reference path used by `cluster_variables` both use this formula. See [Clustering options](CLUSTERING_OPTIONS.md).
 
 The implementation then symmetrizes, clips entries to $[-1,1]$, and sets the diagonal exactly to one:
 
@@ -176,19 +176,19 @@ The local objective is
 J(L,R)=\lambda_1(R_L)+\lambda_1(R_R).
 ```
 
-- `fast` uses iterative nearest-component reassignment only;
-- `balanced` additionally evaluates the most ambiguous
+- `fast` uses iterative nearest-component reassignment for at most 4 rounds and does not evaluate $J$;
+- `balanced` uses the same reassignment for at most 10 rounds and then evaluates the most ambiguous
 
 ```math
 A=\max\left(8,\lfloor2\sqrt{|L|+|R|}\rfloor\right)
 ```
 
 features, ordered by $|s_L(j)-s_R(j)|$;
-- `exact` evaluates every feature eligible to move without emptying its current cluster.
+- `exact` evaluates every feature eligible to move without emptying its current cluster, for at most 30 rounds.
 
-A move is accepted when the reference value of $J$ improves by more than $10^{-10}$. The outer refinement stops when assignments no longer change or after 30 iterations.
+A move is accepted when the reference value of $J$ improves by more than $10^{-10}$. Centroid mode uses the normalized vector of ones in place of $v_L$ and $v_R$, and the same acceptance rule. The outer refinement stops when assignments no longer change.
 
-For the principal component, a trial move does not decompose the candidate blocks. The donor eigenvalue is replaced by the rank-one value $\lambda_1-(\lambda_1-\lambda_2)v_i^2$, and the receiver eigenvalue is the largest root of the secular equation of the new border against the spike $\lambda_2 I+(\lambda_1-\lambda_2)v v^\top$. Both numbers upper-bound the true leading eigenvalues. `eigh` runs only when that upper bound on $J$ clears the current value by more than $10^{-10}$, and the move is kept only when the recomputed reference $J$ does too. Centroid trials evaluate the exact quadratic form. `fast` does not evaluate $J$.
+For the principal component, a trial move does not decompose the candidate blocks. The donor eigenvalue is replaced by the rank-one value $\lambda_1-(\lambda_1-\lambda_2)v_i^2$, and the receiver eigenvalue is the largest root of the secular equation of the new border against the spike $\lambda_2 I+(\lambda_1-\lambda_2)v v^\top$. Both numbers upper-bound the true leading eigenvalues. `eigh` runs only when that upper bound on $J$ clears the current value by more than $10^{-10}$, and the move is kept only when the recomputed reference $J$ does too. Centroid trials evaluate the exact quadratic form.
 
 ## 18. Cluster diagnostics
 
@@ -270,7 +270,7 @@ Let $\tau$ be `max_second_eigenvalue` and $\pi$ be `proportion`. A value $\pi>1$
 - otherwise, if $\pi$ is active, split the cluster with the smallest $P(C)$ among those with $P(C)<\pi$;
 - otherwise stop.
 
-Centroid mode does not take $\tau$. Its default $\pi$ is 0.75, or 1 when `max_clusters` is set. Principal correlation with neither control passed uses $\tau=1$. Principal covariance uses the mean diagonal of $S$ as $\tau$. Passing `max_clusters` without $\tau$ does not change that historical $\tau$; PROC VARCLUS would use 0.
+Centroid mode does not take $\tau$. Its default $\pi$ is 0.75, or 1 when `max_clusters` is set. Principal correlation with neither control passed uses $\tau=1$. Principal covariance uses the mean diagonal of $S$ as $\tau$. Passing `max_clusters` without $\tau$ does not change that historical $\tau$.
 
 Own and nearest $R^2$ are squared correlations with the fitted component. For a variable with variance $S_{jj}$ and a component vector $v$ supported on member set $M$,
 

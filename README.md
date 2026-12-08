@@ -36,7 +36,7 @@ The default clustering runtime is now native when the wheel/source build contain
 | Rare levels | Absolute/relative pooling with an automatic cap. |
 | Constants/all-missing | Screened before clustering. |
 | Categorical IDs without OOF signal | Screened before clustering. |
-| Clustering effort | `balanced` through 256 active variables, then `fast`. |
+| Clustering effort | `fast` for 25k+ rows or >128 active variables; `balanced` for smaller fits. |
 | Predictive weight | Adapted to leakage-resistant OOF signal. |
 | Representatives | One, or two when a cluster remains materially multidimensional. |
 | Native backend | Rust CPU by default when the native extension is installed. |
@@ -53,7 +53,7 @@ print(selector.device_)               # GPU device when used
 print(selector.backend_reason_)       # planner decision/fallback reason
 ```
 
-For reproducibility or validation, force a backend with `backend="python"`, `backend="rust"`, or strict `backend="gpu"`. Strict GPU mode raises instead of silently falling back.
+For reproducibility or validation, force a preferred backend with `backend="python"`, `backend="rust"`, or `backend="gpu"`. GPU preference always falls back to CPU if acceleration is unavailable or fails.
 
 For a binary risk target whose event is not the largest sorted label:
 
@@ -133,7 +133,7 @@ selector.feature_diagnostics()
 - [Mathematical specification](docs/MATHEMATICAL_SPECIFICATION.md)
 - [Mixed-data preprocessing](docs/PREPROCESSING.md)
 - [Variable clustering](docs/VARIABLE_CLUSTERING.md)
-- [PROC VARCLUS gap](docs/PROC_VARCLUS_GAP.md)
+- [Clustering options](docs/CLUSTERING_OPTIONS.md)
 - [Automatic defaults](docs/AUTO_DEFAULTS.md)
 - [API reference](docs/API_REFERENCE.md)
 - [Diagnostics](docs/DIAGNOSTICS.md)
@@ -148,7 +148,7 @@ selector.feature_diagnostics()
 
 ## Important boundaries
 
-- the default clustering call is not a SAS PROC VARCLUS result: `_safe_correlation` divides by n, and centroid, covariance, PROPORTION, and observation scoring are optional;
+- the default clustering call uses principal-component correlation and `_safe_correlation` divides by n; centroid, covariance, proportion, and observation scoring are optional;
 - targets must currently be one-dimensional;
 - internal target-encoding folds are not group-aware or time-aware;
 - output is dense;

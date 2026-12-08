@@ -110,7 +110,22 @@ def test_screening_none_disables_default_prefilter():
     assert len(selector.active_feature_indices_) == X.shape[1]
 
 
-def test_quality_auto_uses_fast_mode_for_wide_feature_sets():
+def test_quality_auto_prefers_interactive_fast_path_for_large_workloads():
     selector = VarClusACE()
-    assert selector._resolve_quality(256) == "balanced"
-    assert selector._resolve_quality(257) == "fast"
+    assert selector._resolve_quality(64, 5_000) == "balanced"
+    assert selector._resolve_quality(129, 5_000) == "fast"
+    assert selector._resolve_quality(64, 100_000) == "fast"
+
+
+def test_auto_clustering_sample_bounds_large_correlation_work():
+    selector = VarClusACE(random_state=7)
+    size = selector._resolve_clustering_sample_size(100_000, 150)
+    assert 5_000 <= size < 20_000
+
+
+def test_preprocessor_auto_mode_uses_fast_path_and_parallelism_at_100k_scale():
+    from varclus_ace import MixedDataEncoder
+
+    encoder = MixedDataEncoder()
+    assert encoder._resolve_optimization(100_000, 150) == "fast"
+    assert encoder._resolve_n_jobs(100_000, 150) == -1

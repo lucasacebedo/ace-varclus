@@ -2,7 +2,6 @@
   "schema": "varclus-ace.cluster_variables.parity.v1",
   "frozen_against_version": "0.4.0a1",
   "oracle": "backend=python",
-  "not_sas_proc_varclus_output": true,
   "frozen_algorithm": {
     "component": "leading_eigenvector",
     "matrix": "correlation",
@@ -2443,7 +2442,7 @@
     },
     {
       "id": "local_search_quality",
-      "purpose": "fast nearest-component assignment and balanced/exact local search (J improvement above 1e-10) produce different partitions. The frozen exact partition is the reference.",
+      "purpose": "fast stops at nearest-component reassignment. balanced verifies a bounded set of ambiguous moves and, on this matrix, reaches the same partition as exact. A move is kept only when J improves by more than 1e-10.",
       "parameters": {
         "backend": "python",
         "max_second_eigenvalue": 1.0,
