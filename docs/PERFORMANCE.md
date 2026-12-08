@@ -2,7 +2,7 @@
 
 ## Scope
 
-Version 0.4.0a3 adds an experiment-first execution planner on top of the Rust/GPU correlation engine, resilient fallback, and partial spectral solver. Preprocessing and local-search control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
+Version 0.4.0a4 stabilizes the experiment-first execution planner on top of the Rust/GPU correlation engine, resilient fallback, and partial spectral solver. Preprocessing and local-search control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
 
 ## Performance model by stage
 
@@ -38,11 +38,11 @@ O(n a_B)
 
 per numerical feature, because each candidate performs a `searchsorted` pass after edge construction.
 
-Current optimization opportunity: reuse nested quantile partitions and avoid repeated code arrays across candidate bin counts.
+When the native extension is installed, quantile edges and right-sided bin assignment run in Rust and must match this NumPy rule. On the recorded machine that path was about 2.8× faster at 200,000 rows and about 3.5× at 500,000 rows. The remaining opportunity is to reuse nested quantile partitions across candidate bin counts.
 
 ## 3. Categorical factorization
 
-Current pandas string conversion, `value_counts`, mapping construction, and Python-level `fromiter` lookup are approximately
+Frequency ties stay with pandas `value_counts` and `sort_values`, because that order changes across pandas builds. When the native extension is installed it only assigns row codes from the finished mapping. On the recorded machine that was about 4.0× faster for 200,000 rows and 8 levels, and about 2.3× for 4,000 levels. Without the extension, pandas string conversion, `value_counts`, and mapping are approximately
 
 ```math
 O(n)
@@ -156,7 +156,7 @@ For balanced splits, the sum of cubic cluster costs over a hierarchy is much bet
 
 ## 11. Local search
 
-A local move recomputes leading eigenpairs for two candidate clusters. `balanced` restricts evaluation to approximately $2\sqrt{m}$ ambiguous variables; `exact` evaluates all legal moves.
+A principal-component trial move updates both leading eigenvalues from the cached eigenpair with a rank-one bound. Only a move that bound would accept is decomposed again, and it is kept only when reference $J$ improves by more than $10^{-10}$. `fast` stops after nearest-component reassignment and does not evaluate $J$. `balanced` restricts evaluation to approximately $2\sqrt{m}$ ambiguous variables; `exact` evaluates all legal moves.
 
 Expected ordering:
 
@@ -221,6 +221,8 @@ python benchmarks/benchmark_mixed.py \
   --output benchmarks/results/my_run.json
 ```
 
+`benchmarks/benchmark_mixed.py --phases` writes absolute wall time for preprocessing, `_eigendecomposition` and `_refine_split` at `fast`, `balanced` and `exact`, for original widths 80, 240 and 500, with `backend=python`. Correlation time is recorded for `clustering._safe_correlation` and for `_backend._python_correlation`, which is the function `cluster_variables` calls. The JSON next to the historical results records those times and the call counts. It does not compute a speedup factor.
+
 ## Recommended benchmark matrix
 
 A serious release benchmark should vary:
@@ -240,7 +242,7 @@ Every result should report wall time, CPU time, peak RSS, output width, selected
 
 ## 0.4 native correlation implementation
 
-The Rust CPU path computes means/scales in parallel with Rayon and evaluates only the upper triangle of the symmetric correlation matrix before mirroring it. Calculations remain float64.
+The Rust CPU path computes means/scales in parallel with Rayon and evaluates only the upper triangle of the symmetric correlation matrix before mirroring it. Calculations remain float64. Automatic mode uses that kernel only at or below 3,000 rows and 16 columns, where it was at least as fast as NumPy on the recorded machine. Larger Gram products stay on NumPy BLAS: at 500,000×20 NumPy took about 0.091s against about 0.139s for the Rust dots. A matrix-multiply Gram was slower than OpenBLAS on every recorded shape and is not used.
 
 The GPU path sends a contiguous float32 clustering matrix to a wgpu storage buffer. A WGSL compute shader evaluates correlation pairs, writes the dense matrix, and reads it back before the Python clustering hierarchy continues.
 
@@ -301,7 +303,7 @@ Potential accelerator kernels:
 - batched small/medium eigenproblems;
 - speculative move scoring.
 
-A device planner keeps small problems on CPU and uses GPU only beyond measured break-even points. Explicit `backend="gpu"` is a preference, not a failure mode: if the GPU is unavailable or execution fails, the library records the reason and falls back to Rust CPU, then NumPy CPU if needed.
+A device planner keeps small problems on CPU and uses GPU only beyond measured break-even points. Explicit `backend="gpu"` is a preference, not a failure mode: if the GPU is unavailable or execution fails, the library records the reason and falls back to the faster CPU Gram product.
 
 ### Phase 5: memory and streaming
 
@@ -351,6 +353,14 @@ sample_rows = clamp(150,000,000 / p^2, 5,000, 25,000)
 
 bounded by the available rows. WOE/target statistics and final transforms still use all rows.
 
-Cluster reassignment now scores every variable with two matrix-vector products. Fast mode is capped at four rounds, balanced at ten, and only explicit exact mode performs move-by-move objective verification. Multiclass group collapse diagonalizes q×q covariance instead of SVD on n×q data.
+Cluster reassignment scores every variable with two matrix-vector products. Fast mode is capped at four rounds and performs vectorized reassignment only. Balanced mode is capped at ten rounds and retains move-by-move objective verification for a bounded ambiguous subset. Exact mode verifies all legal moves. Multiclass group collapse diagonalizes q×q covariance instead of SVD on n×q data.
 
-These changes target interactive end-to-end latency. A factor near 100× is published only under the 100× publication gate: one named workload, with a phase breakdown, partition and R² parity, and machine metadata.
+These changes target interactive end-to-end latency. They are not a universal 100× claim; quote speedups only from the benchmark on the target hardware. A factor near 100× is published only under the 100× publication gate: one named workload, with a phase breakdown, partition and R² parity, and machine metadata.
+
+
+## 0.4.0a4 stabilization
+
+The debug pass removes two hidden fit-time allocations: `MixedDataEncoder.fit()` no longer materializes a transformed training matrix that is discarded, and `VarClusACE.fit()` no longer slices/copies the selected training output when the caller did not request it. Accelerated correlation outputs are now shape- and finiteness-validated before acceptance, and a failed explicit Rust attempt is not retried before falling back to NumPy.
+
+
+The alpha.4 debug pass also restores the original balanced/thorough numerical candidate grids. The interactive speed policy is therefore isolated to automatic large-data `fast` resolution rather than silently reducing explicit quality modes.

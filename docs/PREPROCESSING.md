@@ -52,7 +52,7 @@ Finite values are centered at the median and divided by IQR, then standard devia
 
 ## Categorical variables
 
-Categorical values are converted to pandas string values. Training missing values become the reserved token `__ACE_MISSING__`.
+Categorical values are converted to pandas string values and every observed literal is internally prefixed before bin lookup. Training missing values use the internal token `__ACE_MISSING__`, so user literals such as `__ACE_MISSING__` or `__ACE_RARE__` remain ordinary distinct categories and cannot collide with internal sentinels.
 
 Rare pooling uses both an absolute and relative threshold:
 
@@ -101,6 +101,8 @@ Diagnostics include:
 Information Value does not drive feature selection because a near-unique random identifier can have high in-sample IV and zero out-of-fold value.
 
 ## Multiclass classification
+
+Use `encoding="auto"` or `encoding="multiclass_woe"`. `encoding="target"` is rejected for multiclass targets until a true multiclass target-rate encoder is implemented.
 
 Each original feature produces one column per class:
 
@@ -198,5 +200,5 @@ Z_selected = selector.fit_transform(X, y)
 - no grouped/time-aware folds;
 - no partial fit;
 - no monotonic binning;
-- one-dimensional targets only;
-- no native backend in the current release.
+- continuous multioutput regression is reduced to the first target rather than modeled jointly;
+- native Rust/GPU acceleration currently applies to correlation/clustering, not the preprocessing sufficient-statistics kernels.

@@ -60,6 +60,10 @@ No. It always refers to original input variables.
 
 Multiclass features create one WOE column per class. Target-free numeric features can also add a missing-indicator column.
 
+## Does the default call use every clustering option?
+
+No. `VarClusACE()` clusters by the leading eigenvector of a correlation matrix and divides that correlation by $n$. Centroid components, covariance, `proportion`, and `score_observations` are optional and stay off in that default. The frozen Python output is described in [Clustering options](CLUSTERING_OPTIONS.md).
+
 ## Is there a GPU backend?
 
 No. GPU, Metal, CUDA, and portable accelerator support are roadmap items.

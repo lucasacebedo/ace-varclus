@@ -1,6 +1,6 @@
 import numpy as np
 
-from varclus_ace.clustering import _SpectralWorkspace, _eigendecomposition
+from varclus_ace.clustering import _cluster_factors, _eigendecomposition, _ensure_eigen
 
 
 def test_partial_eigensolver_matches_full_numpy_reference():
@@ -21,18 +21,19 @@ def test_partial_eigensolver_matches_full_numpy_reference():
     )
 
 
-def test_spectral_workspace_reuses_top_two_for_leading_component():
+def test_one_decomposition_supplies_top_two_and_the_dominant_component():
     rng = np.random.default_rng(7)
     raw = rng.normal(size=(40, 40))
     corr = raw @ raw.T
-    workspace = _SpectralWorkspace(corr)
     cluster = list(range(40))
+    factors = _ensure_eigen(_cluster_factors(corr, cluster, {}))
 
-    values, vectors = workspace.top_two(cluster)
-    vector, value = workspace.leading(cluster)
-
-    assert np.isclose(value, values[0])
-    np.testing.assert_allclose(np.abs(vector), np.abs(vectors[:, 0]))
+    assert factors.top_values is not None and factors.top_vectors is not None
+    assert np.isclose(factors.dominant_value, factors.top_values[0])
+    np.testing.assert_allclose(
+        np.abs(factors.dominant_vector),
+        np.abs(factors.top_vectors[:, 0]),
+    )
 
 
 def test_fast_vectorized_refinement_recovers_obvious_two_block_structure():

@@ -180,3 +180,167 @@ def test_all_missing_constant_and_datetime_columns_do_not_fail():
     assert transformed.shape == (n, X.shape[1])
     assert np.isfinite(transformed).all()
     assert "datetime" in set(encoder.feature_diagnostics()["kind"])
+
+
+def test_fit_does_not_materialize_discarded_training_transform(monkeypatch):
+    X, y = _binary_frame(n=240)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1)
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("fit() must not materialize a discarded full training transform")
+
+    monkeypatch.setattr(encoder, "_transform_feature", fail_if_called)
+    returned = encoder.fit(X, y)
+
+    assert returned is encoder
+    assert hasattr(encoder, "feature_states_")
+
+
+def test_column_vector_target_is_normalized_to_one_dimension():
+    X, y = _binary_frame(n=240)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1)
+    transformed = encoder.fit_transform(X, y[:, None])
+
+    assert encoder.target_type_ == "binary"
+    assert transformed.shape[0] == len(X)
+    assert np.isfinite(transformed).all()
+
+
+def test_multioutput_regression_reduces_to_first_target():
+    rng = np.random.default_rng(202)
+    n = 240
+    x = rng.normal(size=n)
+    X = pd.DataFrame({"x": x, "cat": rng.choice(["a", "b"], size=n)})
+    y = np.column_stack([
+        x + rng.normal(scale=0.1, size=n),
+        -x + rng.normal(scale=0.1, size=n),
+    ])
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1)
+
+    with pytest.warns(RuntimeWarning, match="first target"):
+        transformed = encoder.fit_transform(X, y)
+
+    assert encoder.target_type_ == "continuous"
+    assert transformed.shape == X.shape
+    assert np.isfinite(transformed).all()
+
+
+def test_multiclass_target_alias_is_not_silently_treated_as_woe():
+    rng = np.random.default_rng(203)
+    X = pd.DataFrame({"x": rng.normal(size=120)})
+    y = np.tile([0, 1, 2], 40)
+    encoder = MixedDataEncoder(encoding="target", optimization="fast", n_jobs=1)
+
+    with pytest.raises(ValueError, match="multiclass_woe"):
+        encoder.fit(X, y)
+
+
+def test_internal_category_sentinels_cannot_collide_with_user_values():
+    from varclus_ace._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX
+
+    values = [None, _MISSING, _RARE, "normal"] * 40
+    X = pd.DataFrame({"cat": values})
+    y = np.tile([0, 1, 0, 1], 40)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1)
+    encoder.fit(X, y)
+
+    mapping = encoder.feature_states_[0].category_to_bin
+    assert mapping is not None
+    assert _MISSING in mapping
+    assert _RARE not in mapping
+    assert _VALUE_PREFIX + _MISSING in mapping
+    assert _VALUE_PREFIX + _RARE in mapping
+    transformed = encoder.transform(pd.DataFrame({"cat": ["never-seen", _RARE, None]}))
+    assert np.isfinite(transformed).all()
+
+
+def test_feature_override_by_position_works_with_integer_dataframe_columns():
+    X = pd.DataFrame({10: [0, 1, 0, 1] * 30, 20: np.arange(120, dtype=float)})
+    y = np.tile([0, 1], 60)
+    encoder = MixedDataEncoder(
+        categorical_features=[0],
+        optimization="fast",
+        n_jobs=1,
+    )
+    encoder.fit(X, y)
+
+    assert encoder.feature_kinds_[10] == "categorical"
+    assert encoder.feature_kinds_[20] == "numerical"
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"n_jobs": 0}, "n_jobs"),
+        ({"tuning_sample_size": 1}, "tuning_sample_size"),
+        ({"output_dtype": "int32"}, "floating"),
+        ({"max_categories": 2.5}, "max_categories"),
+        ({"cv": 2.5}, "cv"),
+    ],
+)
+def test_invalid_preprocessing_parameters_fail_early(kwargs, match):
+    X, y = _binary_frame(n=80)
+    encoder = MixedDataEncoder(optimization="fast", **kwargs)
+
+    with pytest.raises(ValueError, match=match):
+        encoder.fit(X, y)
+
+
+def test_regression_diagnostics_report_loss_in_consistent_units():
+    rng = np.random.default_rng(204)
+    n = 220
+    x = rng.normal(size=n)
+    X = pd.DataFrame({"x": x})
+    y = 2.0 * x + rng.normal(scale=0.2, size=n)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1)
+    encoder.fit_transform(X, y)
+
+    row = encoder.feature_diagnostics().iloc[0]
+    assert row["oof_loss"] == pytest.approx(row["raw_loss"])
+    assert row["oof_baseline_loss"] > 0.0
+
+
+def test_new_missing_does_not_fall_into_existing_rare_bucket():
+    from varclus_ace._preprocessing_types import _RARE
+
+    X = pd.DataFrame({"cat": ["a"] * 80 + ["b"] * 10 + ["c"] * 10})
+    y = np.asarray([0] * 80 + [1] * 20)
+    encoder = MixedDataEncoder(
+        max_categories=2,
+        min_category_count=1,
+        rare_category_fraction=0.0,
+        optimization="fast",
+        n_jobs=1,
+    )
+    encoder.fit(X, y)
+
+    state = encoder.feature_states_[0]
+    assert state.category_to_bin is not None
+    rare_code = state.category_to_bin[_RARE]
+    rare_value = float(np.asarray(state.full_encoding)[rare_code])
+
+    transformed = encoder.transform(pd.DataFrame({"cat": [None, "never-seen"]}))
+
+    assert transformed[0, 0] == pytest.approx(float(state.unknown_encoding[0]))
+    assert transformed[1, 0] == pytest.approx(rare_value)
+
+
+def test_empty_training_input_is_rejected_early():
+    encoder = MixedDataEncoder()
+    X = pd.DataFrame({"x": pd.Series(dtype=float)})
+    y = np.asarray([], dtype=int)
+
+    with pytest.raises(ValueError, match="at least one training row"):
+        encoder.fit(X, y)
+
+
+def test_auto_candidate_grids_preserve_balanced_and_thorough_quality_modes():
+    values = np.linspace(-1.0, 1.0, 500)
+
+    balanced = MixedDataEncoder(optimization="balanced")
+    balanced.optimization_ = "balanced"
+    assert balanced._candidate_bin_counts(values) == [4, 8, 9, 12, 20]
+
+    thorough = MixedDataEncoder(optimization="thorough")
+    thorough.optimization_ = "thorough"
+    assert thorough._candidate_bin_counts(values) == [3, 4, 6, 8, 9, 12, 16, 20, 32]

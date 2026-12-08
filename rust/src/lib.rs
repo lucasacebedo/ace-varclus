@@ -1,9 +1,20 @@
+mod binning;
+mod categorical;
 mod cpu;
 mod gpu;
 
-use numpy::{IntoPyArray, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
+use numpy::{
+    IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
+};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+
+type NumericBinResult<'py> = PyResult<(
+    Bound<'py, PyArray1<i32>>,
+    Bound<'py, PyArray1<f64>>,
+    usize,
+    isize,
+)>;
 
 #[pyfunction]
 fn native_version() -> &'static str {
@@ -13,12 +24,7 @@ fn native_version() -> &'static str {
 #[pyfunction]
 fn gpu_info() -> (bool, String, String, String) {
     match gpu::discover_gpu() {
-        Ok(info) => (
-            true,
-            info.name,
-            info.backend,
-            info.device_type,
-        ),
+        Ok(info) => (true, info.name, info.backend, info.device_type),
         Err(error) => (false, String::new(), String::new(), error),
     }
 }
@@ -34,13 +40,46 @@ fn correlation_cpu<'py>(
     let owned = x.as_array().to_owned();
     let data = owned
         .as_slice()
-        .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?
-        .to_vec();
+        .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?;
 
-    let result = py.detach(|| cpu::correlation(&data, rows, cols));
+    let result = py.detach(|| cpu::correlation(data, rows, cols));
     let array = numpy::ndarray::Array2::from_shape_vec((cols, cols), result)
         .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
     Ok(array.into_pyarray(py))
+}
+
+#[pyfunction]
+#[pyo3(signature = (values, requested_bins, sample=None))]
+fn numeric_bin_codes<'py>(
+    py: Python<'py>,
+    values: PyReadonlyArray1<'py, f64>,
+    requested_bins: usize,
+    sample: Option<PyReadonlyArray1<'py, f64>>,
+) -> NumericBinResult<'py> {
+    let owned_values = values.as_slice()?.to_vec();
+    let owned_sample = match sample {
+        Some(sample) => Some(sample.as_slice()?.to_vec()),
+        None => None,
+    };
+    let bins =
+        py.detach(|| binning::numeric_bins(&owned_values, owned_sample.as_deref(), requested_bins));
+    Ok((
+        bins.codes.into_pyarray(py),
+        bins.edges.into_pyarray(py),
+        bins.n_bins,
+        bins.missing_bin,
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature = (values, categories, rare_token))]
+fn assign_categorical_codes<'py>(
+    py: Python<'py>,
+    values: PyReadonlyArray1<'py, Py<PyAny>>,
+    categories: Vec<String>,
+    rare_token: &str,
+) -> PyResult<Bound<'py, PyArray1<i32>>> {
+    categorical::assign_codes(py, values, categories, rare_token)
 }
 
 #[pyfunction]
@@ -54,11 +93,10 @@ fn correlation_gpu<'py>(
     let owned = x.as_array().to_owned();
     let data = owned
         .as_slice()
-        .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?
-        .to_vec();
+        .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?;
 
     let result = py
-        .detach(|| gpu::correlation(&data, rows, cols))
+        .detach(|| gpu::correlation(data, rows, cols))
         .map_err(PyRuntimeError::new_err)?;
     let array = numpy::ndarray::Array2::from_shape_vec((cols, cols), result)
         .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
@@ -70,6 +108,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(native_version, module)?)?;
     module.add_function(wrap_pyfunction!(gpu_info, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_cpu, module)?)?;
+    module.add_function(wrap_pyfunction!(numeric_bin_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(assign_categorical_codes, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_gpu, module)?)?;
     Ok(())
 }
