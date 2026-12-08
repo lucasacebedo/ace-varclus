@@ -1,6 +1,6 @@
 # Implementation status
 
-Version documented: **0.4.0a1**.
+Version documented: **0.4.0a4**.
 
 This page is the authoritative boundary between current behavior and future intent.
 
@@ -41,7 +41,7 @@ With `backend="auto"`:
 4. a real hardware adapter can execute the wgpu kernel;
 5. a GPU error under automatic mode falls back to Rust CPU and records the reason.
 
-`backend="gpu"` is strict. It raises when a non-CPU hardware adapter cannot be used.
+`backend="gpu"` is resilient: it prefers hardware GPU execution and falls back to Rust CPU, then NumPy CPU, if GPU execution is unavailable or fails.
 
 The alpha break-even heuristic is deliberately conservative and is not a permanent public threshold.
 
@@ -53,18 +53,18 @@ Compilation of the GPU code is part of CI. Runtime GPU correctness/performance m
 
 ## Implemented but still Python
 
-The following expensive stages have not yet moved to Rust:
+The following stages remain primarily Python/NumPy/SciPy rather than native Rust:
 
 - categorical dictionary encoding;
-- numeric bin assignment;
+- numeric bin assignment and quantile planning;
 - fold/bin/class sufficient-statistics aggregation;
 - lookup transformation;
-- group-collapse SVD;
-- eigendecomposition;
+- multiclass group collapse through small covariance eigensystems;
+- partial symmetric eigenpair solves;
 - quartimax;
-- local-search eigen updates.
+- balanced/exact local-search objective verification.
 
-Consequently, 0.4 accelerates the dense correlation stage, not the entire pipeline.
+The 0.4 execution planner also reduces work algorithmically through fast-path defaults, deterministic structural sampling, vectorized reassignment, and partial spectral solves. Native Rust/GPU acceleration itself is currently concentrated in correlation.
 
 ## Not the same as PROC VARCLUS
 
@@ -79,7 +79,7 @@ The clustering engine is principal-component correlation clustering. It does not
 
 ## Important boundaries
 
-- `y` is one-dimensional;
+- `y` is normally one-dimensional; `(n, 1)` is normalized and continuous multioutput is reduced to its first output with a warning;
 - group/time-aware internal cross-fitting is not yet implemented;
 - encoded output is dense;
 - numeric identifiers are not automatically screened;
@@ -90,6 +90,6 @@ The clustering engine is principal-component correlation clustering. It does not
 
 ## Next bottleneck
 
-After native correlation, repeated eigensystem calculations and local-search proposals become the principal wide-data clustering bottleneck. The next native work therefore targets top-two eigenpairs, warm starts, cached eigenstate, and batched candidate evaluation rather than adding more GPU surface area prematurely.
+The next optimization target is selected from `selector.timings_` on the real workload. For the intended 100k-row experiment path, structural correlation and spectral work are already bounded by sampling, partial eigenpairs, caching, and vectorized fast refinement. The most likely remaining dominant stage is mixed-data preprocessing—especially categorical coding and fold/bin/class sufficient-statistics aggregation—which is the next candidate for Rust-native kernels.
 
 See [Performance](PERFORMANCE.md) and [Roadmap](ROADMAP.md).

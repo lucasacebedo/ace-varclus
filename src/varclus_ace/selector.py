@@ -210,10 +210,12 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         selection_seconds = time.perf_counter() - selection_started
 
         output_started = time.perf_counter()
-        if self.output == "original":
-            output = self._select_original(X)
-        else:
-            output = encoded[:, self.selected_encoded_indices_]
+        output = None
+        if return_training_output:
+            if self.output == "original":
+                output = self._select_original(X)
+            else:
+                output = encoded[:, self.selected_encoded_indices_]
         output_seconds = time.perf_counter() - output_started
         total_seconds = time.perf_counter() - total_started
         self.timings_ = {
@@ -678,12 +680,18 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             raise ValueError(
                 "max_second_eigenvalue must be positive or 'auto'."
             )
-        if self.max_clusters is not None and int(self.max_clusters) < 1:
-            raise ValueError("max_clusters must be positive or None.")
+        if self.max_clusters is not None and (
+            not isinstance(self.max_clusters, (int, np.integer))
+            or self.max_clusters < 1
+        ):
+            raise ValueError("max_clusters must be a positive integer or None.")
         if self.representatives_per_cluster != "auto":
-            if int(self.representatives_per_cluster) < 1:
+            if (
+                not isinstance(self.representatives_per_cluster, (int, np.integer))
+                or self.representatives_per_cluster < 1
+            ):
                 raise ValueError(
-                    "representatives_per_cluster must be positive or 'auto'."
+                    "representatives_per_cluster must be a positive integer or 'auto'."
                 )
         if self.supervised_weight != "auto":
             value = float(self.supervised_weight)
@@ -692,7 +700,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
                     "supervised_weight must be in [0, 1] or 'auto'."
                 )
         if self.clustering_sample_size != "auto" and self.clustering_sample_size is not None:
-            if int(self.clustering_sample_size) < 2:
+            if (
+                not isinstance(self.clustering_sample_size, (int, np.integer))
+                or self.clustering_sample_size < 2
+            ):
                 raise ValueError(
-                    "clustering_sample_size must be at least 2, None, or 'auto'."
+                    "clustering_sample_size must be an integer of at least 2, None, or 'auto'."
                 )

@@ -66,6 +66,8 @@ def _python_correlation(X: np.ndarray) -> np.ndarray:
         raise ValueError("X must be two-dimensional.")
     if values.shape[1] == 0:
         return np.empty((0, 0), dtype=np.float64)
+    if values.shape[0] == 0:
+        return np.eye(values.shape[1], dtype=np.float64)
     means = values.mean(axis=0)
     centered = values - means
     scales = np.sqrt(np.mean(centered * centered, axis=0))
@@ -82,16 +84,31 @@ def _gpu_worthwhile(rows: int, cols: int) -> bool:
     return cols >= 48 and rows * cols * cols >= 50_000_000
 
 
+def _validate_correlation_result(corr: Any, cols: int) -> np.ndarray:
+    result = np.asarray(corr, dtype=np.float64)
+    if result.shape != (cols, cols):
+        raise RuntimeError(
+            f"Correlation backend returned shape {result.shape}; expected {(cols, cols)}."
+        )
+    if not np.isfinite(result).all():
+        raise RuntimeError("Correlation backend returned non-finite values.")
+    result = np.clip((result + result.T) * 0.5, -1.0, 1.0)
+    np.fill_diagonal(result, 1.0)
+    return result
+
+
 def _cpu_fallback(
     values: np.ndarray,
     *,
     requested: str,
     reason: str,
+    try_native: bool = True,
 ) -> tuple[np.ndarray, BackendDecision]:
     """Use the fastest available CPU path and never fail because acceleration is absent."""
-    if _native is not None:
+    cols = values.shape[1]
+    if try_native and _native is not None:
         try:
-            corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+            corr = _validate_correlation_result(_native.correlation_cpu(values), cols)
             return corr, BackendDecision(requested, "rust", reason=f"{reason}; Rust CPU fallback")
         except Exception as error:
             reason = f"{reason}; Rust CPU fallback failed: {error}"
@@ -102,10 +119,10 @@ def _cpu_fallback(
 
 def _gpu_correlation(values: np.ndarray) -> np.ndarray:
     gpu_values = np.asarray(values, dtype=np.float32, order="C")
-    corr = np.asarray(_native.correlation_gpu(gpu_values), dtype=np.float64)
-    corr = np.clip((corr + corr.T) * 0.5, -1.0, 1.0)
-    np.fill_diagonal(corr, 1.0)
-    return corr
+    return _validate_correlation_result(
+        _native.correlation_gpu(gpu_values),
+        values.shape[1],
+    )
 
 
 def correlation_matrix(
@@ -136,13 +153,17 @@ def correlation_matrix(
 
     if backend == "rust":
         try:
-            corr = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+            corr = _validate_correlation_result(
+                _native.correlation_cpu(values),
+                cols,
+            )
             return corr, BackendDecision("rust", "rust")
         except Exception as error:
             return _cpu_fallback(
                 values,
                 requested="rust",
                 reason=f"Rust backend failed: {error}",
+                try_native=False,
             )
 
     if backend == "gpu":

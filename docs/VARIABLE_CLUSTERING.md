@@ -151,4 +151,4 @@ This core is not SAS PROC VARCLUS. There is no centroid component, no covariance
 
 ## Performance semantics
 
-`fast` and `balanced` use the same vectorized reassignment equations, with different iteration budgets (4 and 10 rounds respectively). Move-by-move objective verification is reserved for `exact`, which is intended for small reference studies rather than interactive experimentation.
+`fast` uses vectorized reassignment only, capped at four rounds. `balanced` uses the same vectorized scoring but retains objective verification for a bounded set of ambiguous variables, capped at ten outer rounds. `exact` verifies all legal moves and is intended for small reference studies rather than interactive experimentation.

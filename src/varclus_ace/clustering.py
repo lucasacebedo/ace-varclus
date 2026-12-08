@@ -209,9 +209,11 @@ def _refine_split(
         proposed_right = all_features[~goes_left].tolist()
         if proposed_left and proposed_right:
             left, right = proposed_left, proposed_right
-        if quality == "exact":
+        if quality in {"balanced", "exact"}:
             current = _objective(corr, left, right, spectral)
             ambiguity = all_features[np.argsort(np.abs(left_scores - right_scores))].tolist()
+            if quality == "balanced":
+                ambiguity = ambiguity[: max(8, int(np.sqrt(len(all_features)) * 2))]
             improved = True
             while improved:
                 improved = False
