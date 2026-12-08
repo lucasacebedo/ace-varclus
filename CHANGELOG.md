@@ -36,6 +36,7 @@
 - Updated documentation rendering to PyMdown Extensions 13.1.2 and MathJax 4.1.3.
 - Added Dependabot coverage for pip, Cargo, and GitHub Actions plus a pinned Rust development toolchain file.
 - Added Python 3.12–3.15 × Linux/macOS/Windows CI coverage, an explicit Rust 1.87 MSRV check, and a Python 3.15 wheel smoke build.
+- Hardened packaging validation: split CI dependency resolution from the editable native build, disabled redundant build isolation after installing the declared build toolchain, and selected explicit manylinux Python interpreters for maturin-action.
 - Added a dated dependency-baseline document and synchronized stale README/documentation statements with current hybrid native runtime behavior.
 - Added Ruff enforcement to Python CI; Rust CI continues to enforce compilation and Clippy warnings, while `cargo fmt` remains the documented local formatting command.
 
