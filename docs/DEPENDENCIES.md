@@ -50,7 +50,7 @@ Material for MkDocs 9.8.2 is the current stable release in this baseline. Its an
 | bytemuck | 1.25.2 |
 | pollster | 1.0.1 |
 
-The MSRV remains 1.87 because it is a compatibility floor, not the development toolchain version. Current development and CI use Rust 1.100.1. The GitHub Action itself is pinned to an immutable commit and receives `toolchain: 1.100.1` (or `1.87.0` for the MSRV job) explicitly.
+The MSRV remains 1.87 because it is a compatibility floor, not the development toolchain version. Current development and CI use Rust 1.100.1. The root `rust-toolchain.toml` pins the compiler with the minimal profile and deliberately does not auto-install development-only components; CI installs Clippy/rustfmt explicitly only in the Rust lint job. The GitHub Action itself is pinned to an immutable commit and receives `toolchain: 1.100.1` (or `1.87.0` for the MSRV job) explicitly.
 
 ## GitHub Actions
 

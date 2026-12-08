@@ -3,7 +3,6 @@ name: ci
 permissions:
   contents: read
   pull-requests: write
-  statuses: write
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -67,17 +66,6 @@ jobs:
               [sys.executable, "-m", "pip", "install", "--no-deps", "--force-reinstall", wheels[0]]
           )
           PY
-      - name: Publish packaging diagnostic
-        if: failure() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          message="$(grep -Ei 'error:|failed|caused by:|not found|cannot' install.log | tail -n 1 | tr '\n' ' ' | cut -c1-120)"
-          if [ -z "$message" ]; then
-            message="$(tail -n 1 install.log | tr '\n' ' ' | cut -c1-120)"
-          fi
-          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA"             -f state=failure             -f context=packaging-diagnostic             -f description="$message"
       - name: Report package install failure
         if: failure() && github.event_name == 'pull_request'
         shell: bash

@@ -43,9 +43,10 @@ python -m compileall -q src tests examples
 ruff check src tests examples benchmarks
 ```
 
-For Rust changes:
+For Rust changes, install the development-only components once for the pinned toolchain:
 
 ```bash
+rustup component add clippy rustfmt --toolchain 1.100.1
 cargo fmt --manifest-path rust/Cargo.toml --all
 cargo check --manifest-path rust/Cargo.toml --all-targets
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings

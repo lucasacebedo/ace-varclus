@@ -34,7 +34,7 @@
 - Updated Rust development to stable 1.100.1 while preserving crate MSRV 1.87; updated bytemuck 1.25.2, pollster 1.0.1, and Rayon 1.12.0 while retaining already-current PyO3 0.30.1, rust-numpy 0.30.0, and wgpu 31.0.1.
 - Updated GitHub Actions to checkout 7.0.1, setup-python 7.1.0, upload-artifact 7.0.2, and maturin-action 1.51.0; pinned the dtolnay/rust-toolchain action to commit `df2a88e9fe4098bad09cb42c3dec7187f15861fc` and pass Rust 1.100.1/1.87.0 explicitly.
 - Updated documentation rendering to PyMdown Extensions 13.1.2 and MathJax 4.1.3.
-- Added Dependabot coverage for pip, Cargo, and GitHub Actions plus a pinned Rust development toolchain file.
+- Added Dependabot coverage for pip, Cargo, and GitHub Actions plus a pinned minimal Rust toolchain file; Clippy/rustfmt are provisioned explicitly only in the lint job to avoid redundant rustup downloads in packaging jobs.
 - Added Python 3.12–3.15 × Linux/macOS/Windows CI coverage, an explicit Rust 1.87 MSRV check, and a Python 3.15 wheel smoke build.
 - Hardened packaging validation: split CI dependency resolution from native packaging, test the actual release wheel on every Python/OS matrix cell, and select explicit manylinux Python interpreters for maturin-action.
 - Added a dated dependency-baseline document and synchronized stale README/documentation statements with current hybrid native runtime behavior.
