@@ -29,6 +29,7 @@ nav:
       - Mixed-data preprocessing: PREPROCESSING.md
       - Mixed-data design summary: MIXED_DATA.md
       - Variable clustering: VARIABLE_CLUSTERING.md
+      - Clustering options: CLUSTERING_OPTIONS.md
       - Automatic defaults: AUTO_DEFAULTS.md
   - Reference:
       - API reference: API_REFERENCE.md

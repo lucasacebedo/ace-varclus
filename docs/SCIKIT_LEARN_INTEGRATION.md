@@ -77,7 +77,7 @@ search = GridSearchCV(
 search.fit(X, y)
 ```
 
-When outer search already uses `n_jobs=-1`, leave `select__n_jobs=None` to reduce CPU oversubscription.
+When outer search already uses `n_jobs=-1`, set `select__n_jobs=1` explicitly to avoid nested CPU oversubscription. Large standalone fits may leave `n_jobs=None` to use adaptive all-core parallelism.
 
 ## Parameters worth tuning explicitly
 

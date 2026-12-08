@@ -1,6 +1,6 @@
 # Implementation status
 
-Version documented: **0.4.0a1**.
+Version documented: **0.4.0a4**.
 
 This page is the authoritative boundary between current behavior and future intent.
 
@@ -18,7 +18,7 @@ This page is the authoritative boundary between current behavior and future inte
 - upper-triangular Rust correlation evaluation followed by symmetric mirroring;
 - wgpu compute-shader correlation kernel;
 - hardware-adapter discovery through wgpu;
-- strict GPU execution semantics;
+- resilient GPU preference with automatic Rust/NumPy CPU fallback;
 - conservative automatic CPU/GPU break-even policy;
 - backend, device, and fallback telemetry;
 - NumPy reference backend for parity testing and fallback;
@@ -36,12 +36,12 @@ selector = VarClusACE()
 With `backend="auto"`:
 
 1. if the native extension is unavailable, the NumPy reference backend is used;
-2. if native code is available and the correlation workload is below the current GPU threshold, Rust CPU is used without probing the GPU;
+2. below the GPU threshold, Rust pair-dots are used only while the matrix has at most 3,000 rows and 16 columns; larger CPU Gram products use NumPy BLAS;
 3. above the threshold, the runtime probes a high-performance adapter;
 4. a real hardware adapter can execute the wgpu kernel;
-5. a GPU error under automatic mode falls back to Rust CPU and records the reason.
+5. a GPU error under automatic mode falls back to the faster CPU Gram product and records the reason.
 
-`backend="gpu"` is strict. It raises when a non-CPU hardware adapter cannot be used.
+`backend="gpu"` is resilient: it prefers hardware GPU execution and falls back to Rust CPU, then NumPy CPU, if GPU execution is unavailable or fails.
 
 The alpha break-even heuristic is deliberately conservative and is not a permanent public threshold.
 
@@ -53,22 +53,39 @@ Compilation of the GPU code is part of CI. Runtime GPU correctness/performance m
 
 ## Implemented but still Python
 
-The following expensive stages have not yet moved to Rust:
+Numeric quantile binning runs in Rust when the extension is installed. Categorical ranking stays in pandas, so a frequency tie keeps the same levels as `value_counts` on that build; Rust assigns the row codes. Observed literals are prefixed before that ranking. Both matched the reference on the recorded machine. Binning was about 2.8× to 3.5× faster and categorical assignment about 2.3× to 4.0× faster on the shapes in `benchmarks/results/native_kernels_2026-12-07.json`. That is not a universal speedup.
 
-- categorical dictionary encoding;
-- numeric bin assignment;
+The following stages remain primarily Python/NumPy/SciPy rather than native Rust:
+
 - fold/bin/class sufficient-statistics aggregation;
 - lookup transformation;
-- group-collapse SVD;
-- eigendecomposition;
+- multiclass group collapse through small covariance eigensystems;
+- partial symmetric eigenpair solves;
 - quartimax;
-- local-search eigen updates.
+- balanced/exact local-search objective verification.
 
-Consequently, 0.4 accelerates the dense correlation stage, not the entire pipeline.
+The 0.4 execution planner also reduces work algorithmically through fast-path defaults, deterministic structural sampling, vectorized reassignment, and partial spectral solves. Native Rust/GPU acceleration itself is currently concentrated in correlation.
+
+## Clustering options in the Python reference
+
+The default call is still principal-component correlation clustering with threshold 1. `VarClusACE()` does not change that. Optional arguments on the Python reference add:
+
+- `component="centroid"` and `component="principal"`;
+- `matrix="correlation"` and `matrix="covariance"`;
+- stopping by `max_second_eigenvalue` and `proportion`, including both together;
+- `max_clusters`;
+- own and nearest $R^2$ for the fitted component;
+- `score_observations`, separate from `transform`.
+
+`variance_proportion` on the default path is still reported and may be read when the selector keeps a second representative. It does not decide a split unless `proportion` is set, or centroid mode selects its default proportion.
+
+`_safe_correlation`, and the Python reference `_python_correlation` used by `cluster_variables(..., backend="python")`, divide the standardized Gram matrix by $n$. Covariance uses the same divisor without scaling. The frozen default-path comparison is [Clustering options](CLUSTERING_OPTIONS.md).
+
+The native correlation kernels are unchanged. Covariance is Python-only.
 
 ## Important boundaries
 
-- `y` is one-dimensional;
+- `y` is normally one-dimensional; `(n, 1)` is normalized and continuous multioutput is reduced to its first output with a warning;
 - group/time-aware internal cross-fitting is not yet implemented;
 - encoded output is dense;
 - numeric identifiers are not automatically screened;
@@ -79,6 +96,6 @@ Consequently, 0.4 accelerates the dense correlation stage, not the entire pipeli
 
 ## Next bottleneck
 
-After native correlation, repeated eigensystem calculations and local-search proposals become the principal wide-data clustering bottleneck. The next native work therefore targets top-two eigenpairs, warm starts, cached eigenstate, and batched candidate evaluation rather than adding more GPU surface area prematurely.
+The next optimization target is selected from `selector.timings_` on the real workload. For the intended 100k-row experiment path, structural correlation and spectral work are already bounded by sampling, partial eigenpairs, caching, and vectorized fast refinement. The most likely remaining dominant stage is mixed-data preprocessing—especially categorical coding and fold/bin/class sufficient-statistics aggregation—which is the next candidate for Rust-native kernels.
 
 See [Performance](PERFORMANCE.md) and [Roadmap](ROADMAP.md).

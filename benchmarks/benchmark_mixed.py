@@ -1,10 +1,9 @@
 """Reproducible mixed-data benchmark for the Python reference engine.
 
-The historical single-shape command is unchanged. ``--phases`` records absolute
+The single-shape command keeps the current defaults. ``--phases`` records absolute
 wall time for preprocessing, the Python correlation used by ``cluster_variables``,
 ``_eigendecomposition`` and ``_refine_split`` at ``fast``, ``balanced`` and
-``exact``, on widths well above the historical 20 columns. That mode does not
-compute a speedup factor.
+``exact``, on widths well above 20 columns. That mode does not compute a speedup factor.
 """
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ import argparse
 import json
 import os
 import platform
-import resource
 import subprocess
 import sys
 import time
@@ -22,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import varclus_ace
 import varclus_ace._backend as correlation_backend
 import varclus_ace.clustering as clustering
 from varclus_ace import MixedDataEncoder, VarClusACE
@@ -43,6 +42,37 @@ _TIMED_TARGETS = (
 )
 
 
+def git_commit() -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return completed.stdout.strip() or None
+
+
+def peak_rss_mb() -> tuple[float | None, str]:
+    try:
+        import resource
+    except ImportError:
+        try:
+            import psutil
+        except ImportError:
+            return None, "unavailable"
+        rss = psutil.Process().memory_info().rss / (1024.0 * 1024.0)
+        return float(rss), "current_rss_psutil"
+
+    raw = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    if sys.platform == "darwin":
+        return raw / (1024.0 * 1024.0), "peak_rss_resource"
+    return raw / 1024.0, "peak_rss_resource"
+
+
 def make_data(rows: int, numeric: int, categorical: int, seed: int):
     rng = np.random.default_rng(seed)
     latent = rng.normal(size=rows)
@@ -54,7 +84,6 @@ def make_data(rows: int, numeric: int, categorical: int, seed: int):
     for i in range(categorical):
         noise = latent + rng.normal(scale=0.8, size=rows)
         base = np.digitize(noise, [-0.5, 0.5])
-        # digitize on these two edges returns 0, 1 or 2, same strings as an f-string per row.
         labels = np.array([f"c{i}_0", f"c{i}_1", f"c{i}_2"], dtype=object)
         values = labels[base]
         values[rng.random(rows) < 0.03] = None
@@ -70,19 +99,6 @@ def _split_width(width: int) -> tuple[int, int]:
         raise ValueError("each width must be at least 2 columns.")
     categorical = max(1, width // 5)
     return width - categorical, categorical
-
-
-def _library_commit() -> str | None:
-    try:
-        output = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],
-            cwd=Path(__file__).resolve().parents[1],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return output.strip() or None
 
 
 class _CallTimer:
@@ -117,11 +133,6 @@ def _install_timers() -> tuple[dict[str, _CallTimer], list[tuple[object, str, ob
 def _restore_timers(originals: list[tuple[object, str, object]]) -> None:
     for module, name, fn in originals:
         setattr(module, name, fn)
-
-
-def _peak_rss_mb() -> float:
-    # Linux reports ru_maxrss in KiB. This is the process high-water mark.
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
 def _run_shape(
@@ -185,19 +196,22 @@ def _run_shape(
 
 
 def _phase_document(runs: list[dict[str, object]], *, rows: int, n_jobs: int, seed: int) -> dict:
+    memory_mb, memory_metric = peak_rss_mb()
     return {
         "note": (
             "Absolute wall-clock times of the unmodified Python reference engine. "
             "This file does not compute or claim a speedup factor."
         ),
         "library_version": LIBRARY_VERSION,
-        "library_commit": _library_commit(),
+        "library_commit": git_commit(),
         "python": platform.python_version(),
         "platform": platform.platform(),
         "rows": rows,
         "n_jobs": n_jobs,
         "seed": seed,
         "optimization": "fast",
+        "memory_mb": memory_mb,
+        "memory_metric": memory_metric,
         "thread_env": {
             "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
             "OPENBLAS_NUM_THREADS": os.environ.get("OPENBLAS_NUM_THREADS"),
@@ -226,22 +240,30 @@ def _phase_document(runs: list[dict[str, object]], *, rows: int, n_jobs: int, se
             ),
         },
         "runs": runs,
-        "process_peak_rss_mb": _peak_rss_mb(),
     }
 
 
 def _run_historical(args: argparse.Namespace) -> dict[str, object]:
     frame, target = make_data(args.rows, args.numeric, args.categorical, args.seed)
-    encoder = MixedDataEncoder(optimization="fast", n_jobs=args.n_jobs, random_state=args.seed)
+    encoder = MixedDataEncoder(
+        optimization=args.optimization,
+        n_jobs=args.n_jobs,
+        random_state=args.seed,
+    )
     start = time.perf_counter()
     encoded = encoder.fit_transform(frame, target)
     preprocessing_seconds = time.perf_counter() - start
 
-    selector = VarClusACE(optimization="fast", n_jobs=args.n_jobs, random_state=args.seed)
+    selector = VarClusACE(
+        optimization=args.optimization,
+        n_jobs=args.n_jobs,
+        random_state=args.seed,
+    )
     start = time.perf_counter()
     selected = selector.fit_transform(frame, target)
     total_seconds = time.perf_counter() - start
 
+    memory_mb, memory_metric = peak_rss_mb()
     return {
         "rows": args.rows,
         "numeric_features": args.numeric,
@@ -253,10 +275,20 @@ def _run_historical(args: argparse.Namespace) -> dict[str, object]:
         "rows_features_per_second_preprocessing": args.rows
         * (args.numeric + args.categorical)
         / preprocessing_seconds,
-        "peak_rss_mb": _peak_rss_mb(),
+        "memory_mb": memory_mb,
+        "memory_metric": memory_metric,
         "python": platform.python_version(),
+        "package_version": varclus_ace.__version__,
+        "git_commit": git_commit(),
         "platform": platform.platform(),
-        "n_jobs": args.n_jobs,
+        "requested_n_jobs": args.n_jobs,
+        "resolved_n_jobs": encoder.n_jobs_,
+        "optimization_requested": args.optimization,
+        "optimization_resolved": encoder.optimization_,
+        "quality_resolved": selector.quality_,
+        "clustering_sample_rows": selector.clustering_sample_rows_,
+        "backend": selector.backend_,
+        "timings_seconds": selector.timings_,
         "selected_features": selector.selected_features_.tolist(),
     }
 
@@ -272,9 +304,14 @@ def _write(payload: dict, output: Path | None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rows", type=int, default=None)
-    parser.add_argument("--numeric", type=int, default=12)
-    parser.add_argument("--categorical", type=int, default=8)
+    parser.add_argument("--numeric", type=int, default=120)
+    parser.add_argument("--categorical", type=int, default=30)
     parser.add_argument("--n-jobs", type=int, default=None)
+    parser.add_argument(
+        "--optimization",
+        choices=["auto", "fast", "balanced", "thorough"],
+        default="auto",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path)
     parser.add_argument(
@@ -301,8 +338,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.rows is None:
         args.rows = PHASE_ROWS_DEFAULT if args.phases else 100_000
-    if args.n_jobs is None:
-        args.n_jobs = 1 if args.phases else -1
+    if args.phases and args.n_jobs is None:
+        args.n_jobs = 1
 
     if not args.phases:
         _write(_run_historical(args), args.output)

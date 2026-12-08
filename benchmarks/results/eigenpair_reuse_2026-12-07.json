@@ -1,0 +1,128 @@
+{
+  "schema": "varclus-ace.eigenpair-reuse.paired.v1",
+  "claim": "Paired timings only. Not a universal speedup and not a 100x result.",
+  "change": "Each ordered cluster builds its submatrix once and reuses that dominant eigenpair in refinement, the local objective, and the diagnostic tables. Rank-one updates are not included.",
+  "numeric_result": "Unchanged. Frozen fixtures and a bit-exact snapshot of fast, balanced, exact, centroid, covariance, and proportion outputs match the parent tree.",
+  "baseline_commit": "d620c4c581c3509c2c89e42c84363ec559a70004",
+  "baseline_branch": "cursor/opciones-sas-referencia-d013",
+  "machine": {
+    "python": "3.12.3",
+    "numpy": "2.5.5",
+    "platform": "Linux-6.12.115+-x86_64-with-glibc2.39",
+    "native_extension": false,
+    "backend": "python"
+  },
+  "protocol": {
+    "warmup_discarded": 1,
+    "repeats": 3,
+    "exact": {
+      "rows": 400,
+      "seed": 11,
+      "quality": "exact",
+      "distribution": "standard normal",
+      "stop": "default second eigenvalue 1"
+    },
+    "exact_one_split": {
+      "rows": 300,
+      "cols": 150,
+      "seed": 2,
+      "quality": "exact",
+      "max_second_eigenvalue": 0.0,
+      "max_clusters": 2
+    },
+    "mixed_500k_20": {
+      "script": "benchmarks/benchmark_mixed.py",
+      "rows": 500000,
+      "numeric": 12,
+      "categorical": 8,
+      "seed": 42,
+      "n_jobs": -1,
+      "optimization": "fast",
+      "resolved_quality": "balanced"
+    }
+  },
+  "exact_seconds": {
+    "80": {
+      "before": [0.182, 0.183, 0.186],
+      "after": [0.1547, 0.1547, 0.1583],
+      "median_before": 0.183,
+      "median_after": 0.1547
+    },
+    "120": {
+      "before": [0.751, 0.754, 0.75],
+      "after": [0.7205, 0.7392, 0.7397],
+      "median_before": 0.751,
+      "median_after": 0.7392
+    },
+    "160": {
+      "before": [1.323, 1.326, 1.333],
+      "after": [1.216, 1.2703, 1.2958],
+      "median_before": 1.326,
+      "median_after": 1.2703
+    },
+    "200": {
+      "before": [2.862, 2.913, 2.914],
+      "after": [2.9053, 3.0329, 3.0446],
+      "median_before": 2.913,
+      "median_after": 3.0329
+    }
+  },
+  "exact_one_split_300x150_seconds": {
+    "before": [0.965, 0.991, 0.996],
+    "after": [0.9418, 0.9695, 1.0133],
+    "median_before": 0.991,
+    "median_after": 0.9695,
+    "eigh_calls_before": 2414,
+    "eigh_calls_after": 2140
+  },
+  "mixed_500k_20": {
+    "historical_file": "benchmarks/results/mixed_500k_20_2026-12-06.json",
+    "historical_machine": "Python 3.13.5, Linux 6.18.64",
+    "historical_preprocessing_seconds": 1.080672123000113,
+    "historical_selector_seconds": 1.1940044530001614,
+    "historical_selected_features": ["cat_002"],
+    "note": "The historical file is a different machine. This pair uses the Python correlation because the native extension was not built. Both sides select the same features.",
+    "before": [
+      {
+        "preprocessing_seconds": 0.8456070060000229,
+        "selector_seconds": 1.4814394519999041,
+        "selected_features": ["cat_002", "cat_006"]
+      },
+      {
+        "preprocessing_seconds": 0.8061925979999387,
+        "selector_seconds": 1.4105781209999577,
+        "selected_features": ["cat_002", "cat_006"]
+      },
+      {
+        "preprocessing_seconds": 0.7262846590000436,
+        "selector_seconds": 1.4305284910000182,
+        "selected_features": ["cat_002", "cat_006"]
+      }
+    ],
+    "after": [
+      {
+        "preprocessing_seconds": 0.8775747310000952,
+        "selector_seconds": 1.5961921620000794,
+        "selected_features": ["cat_002", "cat_006"]
+      },
+      {
+        "preprocessing_seconds": 0.7909683929999574,
+        "selector_seconds": 1.5326282620001166,
+        "selected_features": ["cat_002", "cat_006"]
+      },
+      {
+        "preprocessing_seconds": 0.7572636229999716,
+        "selector_seconds": 1.474722636000024,
+        "selected_features": ["cat_002", "cat_006"]
+      }
+    ],
+    "median_preprocessing_before": 0.806193,
+    "median_preprocessing_after": 0.790968,
+    "median_selector_before": 1.430528,
+    "median_selector_after": 1.532628,
+    "cluster_variables_seconds_one_sample": {
+      "before": 0.284119,
+      "after": 0.264581
+    }
+  }
+}

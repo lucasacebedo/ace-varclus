@@ -22,7 +22,7 @@ No manual imputation, one-hot encoding, WOE calculation, feature-type declaratio
 
 `0.4.0-alpha.1`
 
-The default clustering runtime is now native when the wheel/source build contains the extension: Rust CPU is used by default for correlation construction, while sufficiently large workloads can be dispatched automatically to a real GPU compute kernel. The NumPy implementation remains the correctness reference and fallback.
+The default clustering runtime uses the measured faster CPU Gram product: Rust pair-dots for tiny matrices (at most 3,000 rows and 16 columns) and NumPy BLAS above that. Sufficiently large workloads can still be dispatched to the GPU kernel. `backend="rust"` forces the native correlation kernel. NumPy remains the correctness reference.
 
 ## What the default does
 
@@ -36,11 +36,11 @@ The default clustering runtime is now native when the wheel/source build contain
 | Rare levels | Absolute/relative pooling with an automatic cap. |
 | Constants/all-missing | Screened before clustering. |
 | Categorical IDs without OOF signal | Screened before clustering. |
-| Clustering effort | `balanced` through 256 active variables, then `fast`. |
+| Clustering effort | `fast` for 25k+ rows or >128 active variables; `balanced` for smaller fits. |
 | Predictive weight | Adapted to leakage-resistant OOF signal. |
 | Representatives | One, or two when a cluster remains materially multidimensional. |
-| Native backend | Rust CPU by default when the native extension is installed. |
-| GPU | Automatic only above a conservative workload threshold; otherwise Rust CPU. |
+| Native backend | Rust assigns categorical row codes after the pandas ranking, and bins numeric columns, when the extension is installed. Correlation uses Rust only while it beat NumPy BLAS. |
+| GPU | Automatic only above a conservative workload threshold; otherwise the faster CPU Gram. |
 
 Backend selection is normally automatic:
 
@@ -53,7 +53,7 @@ print(selector.device_)               # GPU device when used
 print(selector.backend_reason_)       # planner decision/fallback reason
 ```
 
-For reproducibility or validation, force a backend with `backend="python"`, `backend="rust"`, or strict `backend="gpu"`. Strict GPU mode raises instead of silently falling back.
+For reproducibility or validation, force a preferred backend with `backend="python"`, `backend="rust"`, or `backend="gpu"`. GPU preference always falls back to CPU if acceleration is unavailable or fails.
 
 For a binary risk target whose event is not the largest sorted label:
 
@@ -133,6 +133,7 @@ selector.feature_diagnostics()
 - [Mathematical specification](docs/MATHEMATICAL_SPECIFICATION.md)
 - [Mixed-data preprocessing](docs/PREPROCESSING.md)
 - [Variable clustering](docs/VARIABLE_CLUSTERING.md)
+- [Clustering options](docs/CLUSTERING_OPTIONS.md)
 - [Automatic defaults](docs/AUTO_DEFAULTS.md)
 - [API reference](docs/API_REFERENCE.md)
 - [Diagnostics](docs/DIAGNOSTICS.md)
@@ -147,6 +148,7 @@ selector.feature_diagnostics()
 
 ## Important boundaries
 
+- the default clustering call uses principal-component correlation and `_safe_correlation` divides by n; centroid, covariance, proportion, and observation scoring are optional;
 - targets must currently be one-dimensional;
 - internal target-encoding folds are not group-aware or time-aware;
 - output is dense;
