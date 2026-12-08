@@ -18,7 +18,7 @@ This page is the authoritative boundary between current behavior and future inte
 - upper-triangular Rust correlation evaluation followed by symmetric mirroring;
 - wgpu compute-shader correlation kernel;
 - hardware-adapter discovery through wgpu;
-- strict GPU execution semantics;
+- resilient GPU preference with automatic Rust/NumPy CPU fallback;
 - conservative automatic CPU/GPU break-even policy;
 - backend, device, and fallback telemetry;
 - NumPy reference backend for parity testing and fallback;
@@ -66,7 +66,7 @@ The following expensive stages have not yet moved to Rust:
 
 Consequently, 0.4 accelerates the dense correlation stage, not the entire pipeline.
 
-## PROC VARCLUS options in the Python reference
+## Clustering options in the Python reference
 
 The default call is still principal-component correlation clustering with threshold 1. `VarClusACE()` does not change that. Optional arguments on the Python reference add:
 
@@ -79,7 +79,7 @@ The default call is still principal-component correlation clustering with thresh
 
 `variance_proportion` on the default path is still reported and may be read when the selector keeps a second representative. It does not decide a split unless `proportion` is set, or centroid mode selects its default proportion.
 
-`_safe_correlation`, and the Python reference `_python_correlation` used by `cluster_variables(..., backend="python")`, divide the standardized Gram matrix by $n$. Covariance uses the same divisor without scaling. The SAS default divisor is `VARDEF=DF` ($n-1$). Those divisors are not asserted to be interchangeable. No SAS listing has been reproduced. The frozen default-path comparison is [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+`_safe_correlation`, and the Python reference `_python_correlation` used by `cluster_variables(..., backend="python")`, divide the standardized Gram matrix by $n$. Covariance uses the same divisor without scaling. The frozen default-path comparison is [Clustering options](CLUSTERING_OPTIONS.md).
 
 The native correlation kernels are unchanged. Covariance is Python-only.
 

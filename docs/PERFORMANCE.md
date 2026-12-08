@@ -2,7 +2,7 @@
 
 ## Scope
 
-Version 0.4.0a1 adds a compiled Rust correlation engine and a real wgpu compute kernel while retaining the Python/NumPy engine as the reference. Preprocessing, eigensolvers, and local-search control flow remain Python/NumPy in this alpha. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
+Version 0.4.0a3 adds an experiment-first execution planner on top of the Rust/GPU correlation engine, resilient fallback, and partial spectral solver. Preprocessing and local-search control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
 
 ## Performance model by stage
 
@@ -144,7 +144,7 @@ A dense symmetric eigendecomposition of an $m\times m$ cluster matrix is nominal
 O(m^3).
 ```
 
-The current algorithm repeatedly decomposes cluster submatrices to:
+The hierarchy still solves changing cluster submatrices, but 0.4.0a3 caches repeated leading/top-two eigenpairs, avoids full-spectrum work, and uses vectorized reassignment. Eigenpairs are used to:
 
 - find the largest second eigenvalue;
 - generate splits;
@@ -156,12 +156,12 @@ For balanced splits, the sum of cubic cluster costs over a hierarchy is much bet
 
 ## 11. Local search
 
-A local move recomputes leading eigenpairs for two candidate clusters. `balanced` restricts evaluation to approximately $2\sqrt{m}$ ambiguous variables; `exact` evaluates all legal moves.
+A local move recomputes leading eigenpairs for two candidate clusters. Only `exact` evaluates those moves. `fast` and `balanced` stop after vectorized nearest-component reassignment.
 
 Expected ordering:
 
 ```text
-fast < balanced << exact
+fast < balanced <<< exact
 ```
 
 but exact ratios depend strongly on cluster sizes and convergence.
@@ -266,9 +266,11 @@ Highest-priority kernels:
 
 Expected benefits come from lower Python overhead, predictable memory layout, SIMD, thread control, and fewer temporary allocations.
 
-### Phase 3: algorithmic eigensolver improvements
+### Phase 3: algorithmic eigensolver improvements — expanded in 0.4.0a3
 
-- compute only the first two eigenpairs;
+- compute only the first two eigenpairs — **implemented with LAPACK EVR subset solves**;
+- cache repeated leading/top-two eigenpairs during hierarchy and local search — **implemented with a bounded spectral workspace**;
+- avoid repeated submatrix/variance construction in per-variable scoring — **implemented**;
 - warm-start child clusters from parent eigenvectors;
 - use block power, Lanczos, or LOBPCG methods;
 - update leading eigenpairs after single-variable moves using bordered/rank-one methods;
@@ -287,7 +289,7 @@ Potential accelerator kernels:
 - batched small/medium eigenproblems;
 - speculative move scoring.
 
-A device planner should keep small problems on CPU and use GPU only beyond measured break-even points. A strict GPU mode must fail rather than silently claim acceleration while falling back.
+A device planner keeps small problems on CPU and uses GPU only beyond measured break-even points. Explicit `backend="gpu"` is a preference, not a failure mode: if the GPU is unavailable or execution fails, the library records the reason and falls back to Rust CPU, then NumPy CPU if needed.
 
 ### Phase 5: memory and streaming
 
@@ -323,3 +325,20 @@ Before stronger native/GPU performance claims or additional accelerated stages b
 6. backend selection is observable;
 7. CPU fallback is correct;
 8. CI covers macOS and Windows wheel installation.
+
+
+## 0.4.0a3 interactive fast path
+
+Automatic preprocessing resolves to `fast` at 50,000+ rows or 2,000,000+ row-features, `balanced` from 250,000 row-features, and `thorough` only below that. Large fits with `n_jobs=None` use all available CPU workers.
+
+For clustering, `quality="auto"` resolves to `fast` at 25,000+ rows or more than 128 active variables. Large correlation problems use a deterministic structural sample:
+
+```text
+sample_rows = clamp(150,000,000 / p^2, 5,000, 25,000)
+```
+
+bounded by the available rows. WOE/target statistics and final transforms still use all rows.
+
+Cluster reassignment now scores every variable with two matrix-vector products. Fast mode is capped at four rounds, balanced at ten, and only explicit exact mode performs move-by-move objective verification. Multiclass group collapse diagonalizes q×q covariance instead of SVD on n×q data.
+
+These changes target interactive end-to-end latency. They are not a universal 100× claim; quote speedups only from the benchmark on the target hardware.

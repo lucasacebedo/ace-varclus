@@ -14,63 +14,54 @@ pub fn correlation(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
         return out;
     }
 
-    let means: Vec<f64> = (0..cols)
-        .into_par_iter()
-        .map(|column| {
+    // Convert the row-major Python input into standardized contiguous columns
+    // exactly once. The previous kernel repeated centering/scaling divisions for
+    // every pair and performed strided reads inside the O(n p^2) hot loop.
+    let mut standardized = vec![0.0_f64; rows * cols];
+    standardized
+        .par_chunks_mut(rows)
+        .enumerate()
+        .for_each(|(column, column_out)| {
             let mut sum = 0.0;
             for row in 0..rows {
                 sum += data[row * cols + column];
             }
-            sum / rows as f64
-        })
-        .collect();
+            let mean = sum / rows as f64;
 
-    let scales: Vec<f64> = (0..cols)
-        .into_par_iter()
-        .map(|column| {
-            let mean = means[column];
             let mut squared = 0.0;
             for row in 0..rows {
                 let delta = data[row * cols + column] - mean;
                 squared += delta * delta;
             }
             let scale = (squared / rows as f64).sqrt();
-            if scale > EPS { scale } else { 1.0 }
-        })
-        .collect();
+            let scale = if scale > EPS { scale } else { 1.0 };
+
+            for row in 0..rows {
+                column_out[row] = (data[row * cols + column] - mean) / scale;
+            }
+        });
 
     let mut out = vec![0.0; cols * cols];
     out.par_chunks_mut(cols)
         .enumerate()
         .for_each(|(left, row_out)| {
-            for right in left..cols {
-                if left == right {
-                    row_out[right] = 1.0;
-                    continue;
-                }
+            let left_column = &standardized[left * rows..(left + 1) * rows];
+            row_out[left] = 1.0;
 
-                let left_mean = means[left];
-                let right_mean = means[right];
-                let left_scale = scales[left];
-                let right_scale = scales[right];
+            for right in (left + 1)..cols {
+                let right_column = &standardized[right * rows..(right + 1) * rows];
                 let mut cross = 0.0;
-
                 for row in 0..rows {
-                    let a = (data[row * cols + left] - left_mean) / left_scale;
-                    let b = (data[row * cols + right] - right_mean) / right_scale;
-                    cross += a * b;
+                    cross += left_column[row] * right_column[row];
                 }
-
                 row_out[right] = (cross / rows as f64).clamp(-1.0, 1.0);
             }
         });
 
-    // Mirror the independently computed upper triangle.
     for left in 0..cols {
         for right in (left + 1)..cols {
             out[right * cols + left] = out[left * cols + right];
         }
-        out[left * cols + left] = 1.0;
     }
 
     out

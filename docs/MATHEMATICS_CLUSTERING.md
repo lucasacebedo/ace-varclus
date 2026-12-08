@@ -92,7 +92,7 @@ The correlation-like matrix is
 R=\frac1n Z^\top Z.
 ```
 
-The divisor is the number of rows, $n$, not $n-1$. `_safe_correlation` and the Python reference path used by `cluster_variables` both use this formula. It is not claimed to match the SAS `VARDEF=DF` default. See [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+The divisor is the number of rows, $n$, not $n-1$. `_safe_correlation` and the Python reference path used by `cluster_variables` both use this formula. See [Clustering options](CLUSTERING_OPTIONS.md).
 
 The implementation then symmetrizes, clips entries to $[-1,1]$, and sets the diagonal exactly to one:
 
@@ -176,17 +176,11 @@ The local objective is
 J(L,R)=\lambda_1(R_L)+\lambda_1(R_R).
 ```
 
-- `fast` uses iterative nearest-component reassignment only;
-- `balanced` additionally evaluates the most ambiguous
+- `fast` uses iterative nearest-component reassignment for at most 4 rounds;
+- `balanced` uses the same reassignment for at most 10 rounds and does not evaluate local moves;
+- `exact` evaluates every feature eligible to move without emptying its current cluster, for at most 30 rounds.
 
-```math
-A=\max\left(8,\lfloor2\sqrt{|L|+|R|}\rfloor\right)
-```
-
-features, ordered by $|s_L(j)-s_R(j)|$;
-- `exact` evaluates every feature eligible to move without emptying its current cluster.
-
-A move is accepted when it improves $J$ by more than $10^{-10}$. The outer refinement stops when assignments no longer change or after 30 iterations.
+A move is accepted when it improves $J$ by more than $10^{-10}$. Centroid mode uses the normalized vector of ones in place of $v_L$ and $v_R$, and the same acceptance rule. The outer refinement stops when assignments no longer change.
 
 ## 18. Cluster diagnostics
 
@@ -268,7 +262,7 @@ Let $\tau$ be `max_second_eigenvalue` and $\pi$ be `proportion`. A value $\pi>1$
 - otherwise, if $\pi$ is active, split the cluster with the smallest $P(C)$ among those with $P(C)<\pi$;
 - otherwise stop.
 
-Centroid mode does not take $\tau$. Its default $\pi$ is 0.75, or 1 when `max_clusters` is set. Principal correlation with neither control passed uses $\tau=1$. Principal covariance uses the mean diagonal of $S$ as $\tau$. Passing `max_clusters` without $\tau$ does not change that historical $\tau$; PROC VARCLUS would use 0.
+Centroid mode does not take $\tau$. Its default $\pi$ is 0.75, or 1 when `max_clusters` is set. Principal correlation with neither control passed uses $\tau=1$. Principal covariance uses the mean diagonal of $S$ as $\tau$. Passing `max_clusters` without $\tau$ does not change that historical $\tau$.
 
 Own and nearest $R^2$ are squared correlations with the fitted component. For a variable with variance $S_{jj}$ and a component vector $v$ supported on member set $M$,
 

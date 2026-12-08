@@ -60,9 +60,9 @@ No. It always refers to original input variables.
 
 Multiclass features create one WOE column per class. Target-free numeric features can also add a missing-indicator column.
 
-## Is this SAS PROC VARCLUS?
+## Does the default call use every clustering option?
 
-Not as a drop-in replacement. `VarClusACE()` still clusters by the leading eigenvector of a correlation matrix and divides that correlation by $n$. Centroid components, covariance, `proportion`, and `score_observations` are optional and stay off in that default. The frozen Python output and the remaining SAS differences, including the $n$ versus $n-1$ divisor, are in [PROC VARCLUS gap](PROC_VARCLUS_GAP.md).
+No. `VarClusACE()` clusters by the leading eigenvector of a correlation matrix and divides that correlation by $n$. Centroid components, covariance, `proportion`, and `score_observations` are optional and stay off in that default. The frozen Python output is described in [Clustering options](CLUSTERING_OPTIONS.md).
 
 ## Is there a GPU backend?
 

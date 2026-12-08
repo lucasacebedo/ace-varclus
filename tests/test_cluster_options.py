@@ -1,8 +1,8 @@
-"""PROC VARCLUS options on the Python reference engine.
+"""Clustering options on the Python reference engine.
 
 The frozen fixture remains the principal-correlation default. These tests cover
-centroid components, covariance, the MAXEIGEN/PROPORTION stop, own and nearest
-R², and observation scoring.
+centroid components, covariance, the second-eigenvalue and proportion stop, own
+and nearest R², and observation scoring.
 """
 
 from __future__ import annotations
@@ -282,7 +282,7 @@ def test_proportion_above_one_is_a_percentage_and_centroid_rejects_maxeigen() ->
     assert capped.proportion == pytest.approx(1.0)
     assert len(capped.clusters) <= 2
 
-    with pytest.raises(ValueError, match="MAXEIGEN"):
+    with pytest.raises(ValueError, match="proportion"):
         cluster_variables(values, component="centroid", max_second_eigenvalue=1.0)
 
 

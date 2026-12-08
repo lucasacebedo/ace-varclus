@@ -156,8 +156,8 @@ encoder.fallback_reason_
 work = n_rows * n_original_features
 ```
 
-- `work > 50,000,000`: `fast`;
-- `work > 5,000,000`: `balanced`;
+- `n_rows >= 50,000` or `work >= 2,000,000`: `fast`;
+- `work >= 250,000`: `balanced`;
 - otherwise: `thorough`.
 
 This affects candidate bin counts and smoothing values, not the cross-fitting principle.

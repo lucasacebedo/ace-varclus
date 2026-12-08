@@ -12,7 +12,7 @@ Current line:
 - symmetric upper-triangle CPU optimization;
 - wgpu/WGSL GPU correlation;
 - automatic Rust/GPU planner;
-- strict GPU mode;
+- resilient GPU preference with automatic CPU fallback;
 - NumPy reference/fallback;
 - backend/device/fallback telemetry;
 - cross-platform source builds and wheel workflow.

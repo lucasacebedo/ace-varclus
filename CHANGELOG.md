@@ -6,15 +6,47 @@
 
 - Froze the current `cluster_variables` Python-reference output (partition, $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion`) in `tests/fixtures/cluster_variables_parity.json`.
 - Recorded that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles.
+- Aligned the `balanced` parity fixture with main: `balanced` uses nearest-component reassignment, and only `exact` keeps a local move when $J$ improves by more than $10^{-10}$.
 
 ### Added
 
-- Optional centroid and principal components, correlation and covariance, `MAXEIGEN` together with `PROPORTION`, `max_clusters`, own and nearest $R^2$, and `score_observations` on the Python reference.
+- Optional centroid and principal components, correlation and covariance, a second-eigenvalue limit together with an explained-variance proportion, `max_clusters`, own and nearest $R^2$, and `score_observations` on the Python reference.
 - `VarClusACE` defaults stay principal correlation with threshold 1. `transform` still returns selected columns.
 
 ### Documentation
 
-- Documented the PROC VARCLUS options and the differences that remain: divisor $n$, the 181-angle grid, and the historical `max_clusters` threshold.
+- Documented the clustering options and the differences that remain: divisor $n$, the 181-angle grid, and the historical `max_clusters` threshold.
+
+## 0.4.0-alpha.3 — 2026-12-07
+
+- Reworked automatic defaults for interactive experimentation: 100k-row and multi-million row-feature workloads now resolve to the single-candidate fast preprocessing path.
+- Made `n_jobs=None` adaptive: large fits use all available CPU workers while small fits remain single-threaded.
+- Reduced the selector's default numerical tuning sample from 250k to 50k rows and removed repeated full-column unique sorts from numerical bin planning.
+- Replaced Python-generator categorical lookup with vectorized pandas mapping for fit and transform.
+- Replaced temporary float64 column-stack materialization with direct allocation into the requested output dtype.
+- Added deterministic correlation subsampling for large fits; the default planner bounds correlation pair-products while retaining at least 5,000 rows.
+- Changed automatic clustering quality to `fast` for >=25k rows or >128 active variables.
+- Vectorized cluster reassignment into two BLAS matrix-vector products and capped fast/balanced refinement iterations.
+- Removed move-by-move exact eigenobjective verification from `balanced`; `exact` retains it explicitly.
+- Replaced multiclass group SVD on n×q matrices with eigendecomposition of the small q×q covariance matrix.
+- Avoided full float64 copies during representative-matrix screening and replaced sorted numerical uniqueness scans with hash-based uniqueness in input profiling.
+- Added experiment-path telemetry and a 100k×150 default benchmark configuration.
+- Added regression tests for auto fast-path selection, correlation sampling, parallelism, and vectorized block recovery.
+- Reworked the Rust CPU correlation kernel to standardize/transcode columns once and then use contiguous upper-triangle dot products, removing repeated divisions and strided reads from the O(n p^2) loop.
+- Added per-stage `timings_` telemetry so preprocessing, profiling, collapse, screening, clustering, selection, output slicing, and total fit latency are directly measurable on target hardware.
+
+
+## 0.4.0-alpha.2 — 2026-12-07
+
+- Changed GPU execution from strict to resilient semantics: `backend="gpu"` now prefers GPU and automatically falls back to CPU instead of raising when acceleration is unavailable or fails.
+- Added a Rust CPU fallback after GPU discovery, device, shader, transfer, storage-limit, or readback failures; NumPy remains the final CPU fallback if the native extension is unavailable or its CPU kernel fails.
+- Hardened `gpu_info()` so adapter-discovery failures are reported as telemetry rather than estimator failures.
+- Removed the next clustering bottleneck by computing only the largest one or two eigenpairs with LAPACK/EVR instead of a full dense eigendecomposition.
+- Added a bounded spectral workspace that reuses leading eigenpairs across hierarchy scans and local-search proposals.
+- Removed repeated submatrix and variance reconstruction from the per-variable refinement loop.
+- Reused cluster eigenvalues directly for component variances and precomputed cluster sigmas for diagnostics.
+- Added spectral parity and GPU-fallback regression tests.
+- Added SciPy as an explicit runtime dependency because the clustering core now uses its partial symmetric eigensolver.
 
 ## 0.4.0-alpha.1 — 2026-12-07
 

@@ -1,7 +1,7 @@
 """Frozen principal-correlation output of ``cluster_variables``.
 
 The JSON fixture is the Python reference oracle (``backend="python"``).
-It is not a SAS PROC VARCLUS result. See ``docs/PROC_VARCLUS_GAP.md``.
+See ``docs/CLUSTERING_OPTIONS.md``.
 """
 
 from __future__ import annotations
@@ -113,7 +113,6 @@ def test_fixture_records_the_current_algorithm_contract() -> None:
     document = _document()
     spec = document["frozen_algorithm"]
 
-    assert document["not_sas_proc_varclus_output"] is True
     assert document["oracle"] == "backend=python"
     assert spec["component"] == "leading_eigenvector"
     assert spec["matrix"] == "correlation"
@@ -267,6 +266,7 @@ def test_local_search_partition_differs_from_fast_assignment() -> None:
     exact = case["qualities"]["exact"]["partition"]
 
     assert fast != exact
-    assert balanced == exact
+    assert balanced == fast
     assert _fit(case, quality="fast").clusters == fast
+    assert _fit(case, quality="balanced").clusters == balanced
     assert _fit(case, quality="exact").clusters == exact
