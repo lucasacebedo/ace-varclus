@@ -50,7 +50,7 @@ Material for MkDocs 9.8.2 is the current stable release in this baseline. Its an
 | bytemuck | 1.25.2 |
 | pollster | 1.0.3 |
 
-The MSRV remains 1.87 because it is a compatibility floor, not the development toolchain version. Current development and CI use Rust 1.100.1.
+The MSRV remains 1.87 because it is a compatibility floor, not the development toolchain version. Current development and CI use Rust 1.100.1. The GitHub Action itself is pinned to an immutable commit and receives `toolchain: 1.100.1` (or `1.87.0` for the MSRV job) explicitly.
 
 ## GitHub Actions
 
@@ -60,7 +60,7 @@ The MSRV remains 1.87 because it is a compatibility floor, not the development t
 | actions/setup-python | 7.1.0 |
 | actions/upload-artifact | 7.0.2 |
 | PyO3/maturin-action | 1.51.0 |
-| dtolnay/rust-toolchain | 1.100.1 |
+| dtolnay/rust-toolchain action | `df2a88e9fe4098bad09cb42c3dec7187f15861fc` (pinned action SHA; explicit toolchain inputs) |
 
 CI covers Python 3.12, 3.13, 3.14, and 3.15 on Ubuntu, macOS, and Windows. The wheel workflow builds all four Python versions on all three operating-system families. CI also compiles the crate against the declared Rust 1.87 MSRV and smoke-builds/installs a Python 3.15 wheel.
 
