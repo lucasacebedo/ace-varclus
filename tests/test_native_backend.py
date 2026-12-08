@@ -51,6 +51,21 @@ def test_auto_backend_prefers_numpy_blas_above_the_rust_crossover():
     assert "NumPy" in model.backend_reason
 
 
+def test_auto_backend_uses_cpu_without_probing_gpu(monkeypatch):
+    X = _matrix(rows=1_000, cols=256)
+    monkeypatch.setattr(backend_mod, "_native", object())
+
+    def fail_if_gpu_called(*_args, **_kwargs):
+        raise AssertionError("automatic dispatch should not probe or call a GPU")
+
+    monkeypatch.setattr(backend_mod, "gpu_info", fail_if_gpu_called)
+    monkeypatch.setattr(backend_mod, "_gpu_correlation", fail_if_gpu_called)
+    _, decision = backend_mod.correlation_matrix(X)
+
+    assert decision.actual == "python"
+    assert decision.reason.startswith("automatic CPU selection")
+
+
 def test_selector_reports_backend_telemetry():
     X = _matrix(rows=350, cols=10)
     y = (X[:, 0] + X[:, 1] > 0).astype(int)

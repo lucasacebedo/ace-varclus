@@ -11,9 +11,9 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.utils.multiclass import type_of_target
 from sklearn.utils.validation import check_is_fitted
 
-from ._native_kernels import _categorical_mapping, assign_mapped_codes
+from ._native_kernels import _categorical_mapping, assign_mapped_codes, assign_transform_codes
 from ._native_kernels import numeric_codes as _numeric_codes
-from ._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX, _FeatureState
+from ._preprocessing_types import _MISSING, _VALUE_PREFIX, _FeatureState
 
 
 class _CommonMixin:
@@ -251,11 +251,7 @@ class _CommonMixin:
                 if prefixed
                 else series.astype('string').fillna(_MISSING)
             )
-            rare_code = mapping.get(_RARE, -1)
-            mapped = normalized.map(mapping)
-            if _MISSING not in mapping:
-                mapped = mapped.mask(normalized.eq(_MISSING), -1)
-            codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
+            codes = assign_transform_codes(normalized, mapping)
         encoding = np.asarray(state.full_encoding, dtype=np.float64)
         unknown = np.asarray(state.unknown_encoding, dtype=np.float64)
         if encoding.ndim == 1:

@@ -9,6 +9,10 @@ htmlcov/
 venv/
 dist/
 build/
+rust/target/
+rust/Cargo.lock
+src/varclus_ace/_native*.so
+src/varclus_ace/_native*.pyd
 *.egg-info/
 .DS_Store
 .idea/

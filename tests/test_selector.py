@@ -38,6 +38,23 @@ def test_selector_reduces_redundant_features_and_transforms_new_data():
     assert selector.get_support().sum() == len(selector.selected_features_)
 
 
+def test_selected_transform_matches_full_encoding_with_unknown_categories():
+    X, y = _correlated_mixed_frame()
+    selector = VarClusACE(optimization="fast", n_jobs=1, random_state=3)
+    selector.fit(X, y)
+    new_rows = X.head(12).copy()
+    new_rows.loc[new_rows.index[0], "segment"] = "unseen"
+    new_rows.loc[new_rows.index[1], "segment"] = None
+
+    expected = selector.preprocessor_.transform(new_rows)[
+        :, selector.selected_encoded_indices_
+    ]
+    actual = selector.transform(new_rows)
+
+    np.testing.assert_array_equal(actual, expected)
+    assert actual.dtype == expected.dtype
+
+
 def test_selector_is_pipeline_compatible_without_manual_preprocessing():
     X, y = _correlated_mixed_frame(n=500)
     model = make_pipeline(

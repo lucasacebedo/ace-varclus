@@ -32,11 +32,12 @@ class _CollapseProjector:
 
     Single-column groups are copied. Wider groups keep the training mean,
     scale, and leading eigenvector of the standardized Gram matrix so new
-    rows use the same axis as ``_collapse_groups``.
+    rows use the same axis as the training data.
     """
 
-    def __init__(self, columns: list[_CollapseColumn]) -> None:
+    def __init__(self, columns: list[_CollapseColumn], *, identity: bool = False) -> None:
         self.columns = columns
+        self.identity = identity
 
     @classmethod
     def fit(
@@ -45,6 +46,8 @@ class _CollapseProjector:
         groups: np.ndarray,
         n_groups: int,
     ) -> _CollapseProjector:
+        if encoded.shape[1] == n_groups and np.array_equal(groups, np.arange(n_groups)):
+            return cls([], identity=True)
         columns: list[_CollapseColumn] = []
         values = np.asarray(encoded, dtype=np.float64)
         for group_id in range(n_groups):
@@ -83,6 +86,8 @@ class _CollapseProjector:
 
     def transform(self, encoded: np.ndarray) -> np.ndarray:
         values = np.asarray(encoded, dtype=np.float64)
+        if self.identity:
+            return values
         projected: list[np.ndarray] = []
         for state in self.columns:
             block = np.asarray(values[:, state.indices], dtype=np.float64)
@@ -185,11 +190,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
 
     def transform(self, X: Any) -> Any:
         check_is_fitted(self, "selected_feature_indices_")
-        validate_data(self, X, reset=False, skip_check_array=True)
         if self.output == "original":
+            validate_data(self, X, reset=False, skip_check_array=True)
             return self._select_original(X)
-        encoded = self.preprocessor_.transform(X)
-        return encoded[:, self.selected_encoded_indices_]
+        return self.preprocessor_._transform_selected(X, self.selected_feature_indices_)
 
     def get_support(self, indices: bool = False) -> np.ndarray:
         check_is_fitted(self, "support_mask_")
@@ -262,11 +266,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         profiling_seconds = time.perf_counter() - profiling_started
 
         collapse_started = time.perf_counter()
-        representative_matrix = self._collapse_groups(
-            encoded,
-            self.preprocessor_.feature_groups_,
-            self.n_features_in_,
-        )
+        representative_matrix = self.collapse_projector_.transform(encoded)
         collapse_seconds = time.perf_counter() - collapse_started
 
         screening_started = time.perf_counter()
@@ -728,30 +728,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def _collapse_groups(
         encoded: np.ndarray, groups: np.ndarray, n_groups: int
     ) -> np.ndarray:
-        columns: list[np.ndarray] = []
-        for group_id in range(n_groups):
-            idx = np.flatnonzero(groups == group_id)
-            block = np.asarray(encoded[:, idx])
-            if block.shape[1] == 1:
-                columns.append(block[:, 0])
-                continue
-            block64 = np.asarray(block, dtype=np.float64)
-            centered = block64 - block64.mean(axis=0)
-            scale = block64.std(axis=0)
-            scale = np.where(scale > _EPS, scale, 1.0)
-            standardized = centered / scale
-            try:
-                covariance = standardized.T @ standardized
-                values, vectors = np.linalg.eigh(covariance)
-                score = standardized @ vectors[:, int(np.argmax(values))]
-            except np.linalg.LinAlgError:
-                score = standardized.mean(axis=1)
-            columns.append(score)
-        return (
-            np.column_stack(columns)
-            if columns
-            else np.empty((encoded.shape[0], 0), dtype=encoded.dtype)
-        )
+        return _CollapseProjector.fit(encoded, groups, n_groups).transform(encoded)
 
     def _select_original(self, X: Any) -> Any:
         if isinstance(X, pd.DataFrame):

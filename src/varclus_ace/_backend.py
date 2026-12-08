@@ -81,11 +81,6 @@ def _python_correlation(X: np.ndarray) -> np.ndarray:
     return corr
 
 
-def _gpu_worthwhile(rows: int, cols: int) -> bool:
-    # Conservative alpha threshold: avoid device startup/transfer overhead on small matrices.
-    return cols >= 48 and rows * cols * cols >= 50_000_000
-
-
 def _validate_correlation_result(corr: Any, cols: int) -> np.ndarray:
     result = np.asarray(corr, dtype=np.float64)
     if result.shape != (cols, cols):
@@ -145,7 +140,7 @@ def correlation_matrix(
     if not np.isfinite(values).all():
         raise ValueError("Correlation backend requires finite values.")
 
-    rows, cols = values.shape
+    cols = values.shape[1]
 
     if backend == "python":
         return _python_correlation(values), BackendDecision("python", "python")
@@ -194,32 +189,8 @@ def correlation_matrix(
                 reason=f"GPU attempt failed: {error}",
             )
 
-    if not _gpu_worthwhile(rows, cols):
-        return _cpu_fallback(
-            values,
-            requested="auto",
-            reason="GPU workload below break-even heuristic",
-        )
-
-    info = gpu_info()
-    if info["available"]:
-        try:
-            corr = _gpu_correlation(values)
-            return corr, BackendDecision(
-                "auto",
-                "gpu",
-                device=f"{info['name']} [{info['backend']}]",
-                reason="GPU workload threshold reached",
-            )
-        except Exception as error:
-            return _cpu_fallback(
-                values,
-                requested="auto",
-                reason=f"GPU attempt failed: {error}",
-            )
-
     return _cpu_fallback(
         values,
         requested="auto",
-        reason=f"GPU unavailable: {info['reason']}",
+        reason="automatic CPU selection",
     )

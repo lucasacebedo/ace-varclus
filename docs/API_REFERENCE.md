@@ -66,7 +66,7 @@ VarClusACE(
 | `representatives_per_cluster` | positive integer or `"auto"` | `"auto"` | Explicit fixed count, or adaptive one/two policy. |
 | `supervised_weight` | float in `[0,1]` or `"auto"` | `"auto"` | Weight on predictive score in final representative ranking. |
 | `quality` | string | `"auto"` | Clustering refinement: auto resolves to fast for large fits; explicit `fast`, `balanced`, and `exact` are available. |
-| `backend` | string | `"auto"` | Correlation engine: `auto`, `python`, `rust`, or `gpu`. GPU preference falls back to CPU if unavailable or if execution fails. Covariance ignores native kernels and uses Python. |
+| `backend` | string | `"auto"` | Correlation engine: `auto`, `python`, `rust`, or `gpu`. Automatic mode uses CPU; explicit GPU preference falls back to CPU if unavailable or if execution fails. Covariance ignores native kernels and uses Python. |
 | `component` | string | `"principal"` | `principal` uses the leading eigenvector. `centroid` uses the normalized vector of ones and cannot be combined with a numeric `max_second_eigenvalue`. |
 | `matrix` | string | `"correlation"` | `correlation` standardizes. `covariance` centers only and divides the Gram product by $n$. |
 | `proportion` | positive float or `None` | `None` | Explained-variance floor. `None` leaves it off, except the centroid default. A value above 1 is a percentage. |
@@ -318,7 +318,7 @@ gpu_info()
 
 ## Backend semantics
 
-- `auto`: NumPy BLAS for the Gram product above 3,000 rows or 16 columns. At or below both limits, Rust pair-dots are used when the extension is installed. Above the GPU gate, a usable adapter can still run the GPU kernel. NumPy is used when the extension is missing.
+- `auto`: NumPy BLAS for the Gram product above 3,000 rows or 16 columns. At or below both limits, Rust pair-dots are used when the extension is installed. GPU discovery is skipped. NumPy is used when the extension is missing.
 - `python`: force the NumPy reference correlation.
 - `rust`: prefer native float64 CPU correlation; if the native kernel fails, fall back once to NumPy.
 - `gpu`: prefer the float32 wgpu kernel; if GPU discovery or execution fails, fall back to Rust CPU and then NumPy CPU.

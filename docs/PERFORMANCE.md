@@ -2,7 +2,7 @@
 
 ## Scope
 
-Version 0.4.0a5 retains the experiment-first execution planner, native binning/categorical-assignment kernels, the measured Rust/NumPy CPU correlation crossover, GPU correlation preference, and resilient fallback. Higher-level preprocessing statistics and most clustering/selection control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
+Version 0.4.0a5 retains native binning/categorical-assignment kernels and the measured Rust/NumPy CPU correlation crossover. GPU correlation remains an explicit preference with resilient CPU fallback. Higher-level preprocessing statistics and most clustering/selection control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
 
 ## Performance model by stage
 
@@ -246,15 +246,25 @@ The Rust CPU path computes means/scales in parallel with Rayon and evaluates onl
 
 The GPU path sends a contiguous float32 clustering matrix to a wgpu storage buffer. A WGSL compute shader evaluates correlation pairs, writes the dense matrix, and reads it back before the Python clustering hierarchy continues.
 
-The automatic planner deliberately avoids device discovery for small workloads. The initial alpha GPU gate is:
+Automatic mode uses the CPU without GPU discovery. On the measured Apple M5/Metal adapter, NumPy correlation took 0.000638 s versus 0.012205 s on GPU for 1,000×256; even at 50,000×256 it took 0.024936 s versus 0.071309 s. The previous workload threshold therefore selected a slower backend on this machine. `backend="gpu"` still permits explicit comparison, with CPU fallback on failure. Automatic GPU dispatch needs a measured device-specific break-even point before being restored.
 
-```math
-p_a \ge 48
-\quad\text{and}\quad
-n p_a^2 \ge 50{,}000{,}000.
+## Default transform benchmark (2026-12-08)
+
+On macOS Apple M5, Python 3.14.6, NumPy 2.5.5, pandas 3.1.2, and the compiled Rust extension, the default `VarClusACE()` was fitted on 1,000 rows and 256 deliberately correlated features. It selected one feature. Each timing below transforms 50,000 new rows; values are medians of seven warmed runs with BLAS threads set to one. The baseline is commit `639d197`; the candidate uses selected-feature transformation and native categorical assignment.
+
+| Input | Baseline full transform | Selected transform | Speedup |
+|---|---:|---:|---:|
+| 256 numerical features | 0.189 s | 0.00069 s | about 270× |
+| 256 categorical features | 3.250 s | 0.00469 s | about 690× |
+
+Both output arrays matched the baseline byte for byte. Within the candidate, the categorical selected path took 0.004345 s with Rust mapping and 0.009867 s with pandas mapping in a separate alternating ten-run comparison, a 2.27× native benefit. The large total gain mainly comes from skipping 255 unselected variables. This synthetic case establishes a greater-than-10× improvement for default `transform` at a 1/256 selection rate; it does not establish a 10× gain for `fit` or for every dataset.
+
+Reproduce the candidate comparison against its own full-encoding reference with:
+
+```bash
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python benchmarks/benchmark_selected_transform.py --kind categorical
 ```
-
-This is a safety heuristic, not a measured universal optimum. It will be replaced by hardware-calibrated break-even data.
 
 ## Bottleneck-removal sequence
 
@@ -303,7 +313,7 @@ Potential accelerator kernels:
 - batched small/medium eigenproblems;
 - speculative move scoring.
 
-A device planner keeps small problems on CPU and uses GPU only beyond measured break-even points. Explicit `backend="gpu"` is a preference, not a failure mode: if the GPU is unavailable or execution fails, the library records the reason and falls back to the faster CPU Gram product.
+Automatic mode keeps correlation on the measured CPU path. Explicit `backend="gpu"` is a preference, not a failure mode: if the GPU is unavailable or execution fails, the library records the reason and falls back to the faster CPU Gram product.
 
 ### Phase 5: memory and streaming
 

@@ -325,6 +325,35 @@ def test_new_missing_does_not_fall_into_existing_rare_bucket():
     assert transformed[1, 0] == pytest.approx(rare_value)
 
 
+def test_transform_selected_matches_full_and_skips_unselected_features(monkeypatch):
+    n = 90
+    X = pd.DataFrame(
+        {
+            "keep_numeric": np.arange(n, dtype=float),
+            "skip": np.linspace(0.0, 1.0, n),
+            "keep_category": np.resize(["a", "b", "c"], n),
+        }
+    )
+    y = np.resize([0, 1, 2], n)
+    encoder = MixedDataEncoder(optimization="fast", cv=3, n_jobs=1)
+    encoder.fit(X, y)
+
+    probe = X.iloc[:6].copy()
+    probe.loc[0, "keep_category"] = "unseen"
+    probe.loc[1, "keep_category"] = None
+    full = encoder.transform(probe)
+    expected = full[:, np.isin(encoder.feature_groups_, [0, 2])]
+    original_transform_feature = encoder._transform_feature
+
+    def selected_only(series, state):
+        assert state.name != "skip"
+        return original_transform_feature(series, state)
+
+    monkeypatch.setattr(encoder, "_transform_feature", selected_only)
+    selected = encoder._transform_selected(probe, [0, 2])
+    np.testing.assert_array_equal(selected, expected)
+
+
 def test_empty_training_input_is_rejected_early():
     encoder = MixedDataEncoder()
     X = pd.DataFrame({"x": pd.Series(dtype=float)})

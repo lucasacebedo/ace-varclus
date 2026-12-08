@@ -4,8 +4,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import varclus_ace._native_kernels as kernels
 from varclus_ace._backend import _python_correlation, correlation_matrix
 from varclus_ace._native_kernels import (
+    assign_transform_codes,
     categorical_codes,
     categorical_codes_reference,
     categorical_codes_rust,
@@ -14,6 +16,7 @@ from varclus_ace._native_kernels import (
     numeric_codes_reference,
     numeric_codes_rust,
 )
+from varclus_ace._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX
 
 pytestmark = pytest.mark.skipif(not native_kernels_available(), reason="native extension is not built")
 
@@ -90,6 +93,25 @@ def test_categorical_high_cardinality_pool():
         categorical_codes_rust(series, **kwargs),
         categorical_codes_reference(series, **kwargs),
     )
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        {_VALUE_PREFIX + "a": 0},
+        {_VALUE_PREFIX + "a": 0, _RARE: 1},
+        {_VALUE_PREFIX + "a": 0, _MISSING: 1, _RARE: 2},
+    ],
+)
+def test_native_transform_codes_match_pandas_unknown_and_missing(mapping, monkeypatch):
+    normalized = pd.Series(
+        [_VALUE_PREFIX + "a", _VALUE_PREFIX + "unseen", _MISSING],
+        dtype="string",
+    )
+    native = assign_transform_codes(normalized, mapping)
+    monkeypatch.setattr(kernels, "_USE_RUST_CATEGORICAL", False)
+    reference = assign_transform_codes(normalized, mapping)
+    np.testing.assert_array_equal(native, reference)
 
 
 def test_numeric_bins_match_numpy_quantile_and_searchsorted():

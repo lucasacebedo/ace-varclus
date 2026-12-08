@@ -156,6 +156,39 @@ def assign_mapped_codes(normalized: pd.Series, mapping: dict[str, int]) -> np.nd
     return mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
 
 
+def assign_transform_codes(normalized: pd.Series, mapping: dict[str, int]) -> np.ndarray:
+    """Map fitted categories, keeping unknown and new-missing semantics.
+
+    The native assignment kernel requires a rare bucket. Add a temporary one
+    when the fitted mapping has none, then convert its code back to -1. A new
+    missing value is always unknown unless missing occurred during fitting.
+    """
+    rare_code = mapping.get(_RARE, -1)
+    if _USE_RUST_CATEGORICAL and _native is not None:
+        try:
+            categories = list(mapping)
+            if rare_code < 0:
+                categories.append(_RARE)
+            array = np.ascontiguousarray(
+                normalized.to_numpy(dtype=object, copy=False), dtype=object
+            )
+            codes = np.asarray(
+                _native.assign_categorical_codes(array, categories, _RARE),
+                dtype=np.int32,
+            )
+            if rare_code < 0:
+                codes[codes == len(mapping)] = -1
+            if _MISSING not in mapping:
+                codes[normalized.eq(_MISSING).to_numpy(dtype=bool)] = -1
+            return codes
+        except Exception:
+            pass
+    mapped = normalized.map(mapping)
+    if _MISSING not in mapping:
+        mapped = mapped.mask(normalized.eq(_MISSING), -1)
+    return mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
+
+
 def categorical_codes(
     series: pd.Series,
     *,
