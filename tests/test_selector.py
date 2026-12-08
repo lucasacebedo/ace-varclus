@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
@@ -36,6 +38,57 @@ def test_selector_reduces_redundant_features_and_transforms_new_data():
     assert selector.transform(X.head()).shape == (5, transformed.shape[1])
     assert np.isfinite(transformed).all()
     assert selector.get_support().sum() == len(selector.selected_features_)
+
+
+def test_selected_transform_matches_full_encoding_with_unknown_categories():
+    X, y = _correlated_mixed_frame()
+    selector = VarClusACE(optimization="fast", n_jobs=1, random_state=3)
+    selector.fit(X, y)
+    new_rows = X.head(12).copy()
+    new_rows.loc[new_rows.index[0], "segment"] = "unseen"
+    new_rows.loc[new_rows.index[1], "segment"] = None
+
+    expected = selector.preprocessor_.transform(new_rows)[
+        :, selector.selected_encoded_indices_
+    ]
+    actual = selector.transform(new_rows)
+
+    np.testing.assert_array_equal(actual, expected)
+    assert actual.dtype == expected.dtype
+
+
+def test_selector_transform_and_scores_accept_reordered_dataframe_and_array():
+    X, y = _correlated_mixed_frame(n=180)
+    selector = VarClusACE(optimization="fast", n_jobs=1).fit(X, y)
+    expected_transform = selector.transform(X.head(8))
+    expected_scores = selector.score_observations(X.head(8))
+    reordered = X.head(8)[list(reversed(X.columns))]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        reordered_transform = selector.transform(reordered)
+        array_transform = selector.transform(X.head(8).to_numpy())
+        reordered_scores = selector.score_observations(reordered)
+        array_scores = selector.score_observations(X.head(8).to_numpy())
+
+    np.testing.assert_array_equal(reordered_transform, expected_transform)
+    np.testing.assert_array_equal(array_transform, expected_transform)
+    np.testing.assert_allclose(reordered_scores, expected_scores)
+    np.testing.assert_allclose(array_scores, expected_scores)
+    assert not caught
+
+
+def test_selector_original_output_accepts_reordered_dataframe_without_warning():
+    X, y = _correlated_mixed_frame(n=180)
+    selector = VarClusACE(output="original", optimization="fast", n_jobs=1).fit(X, y)
+    expected = selector.transform(X.head(8))
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        actual = selector.transform(X.head(8)[list(reversed(X.columns))])
+
+    pd.testing.assert_frame_equal(actual, expected)
+    assert not caught
 
 
 def test_selector_is_pipeline_compatible_without_manual_preprocessing():
@@ -125,9 +178,23 @@ def test_invalid_integer_selector_parameters_fail_early():
 
     for kwargs in (
         {"max_clusters": 1.5},
+        {"max_clusters": True},
         {"representatives_per_cluster": 1.5},
+        {"representatives_per_cluster": True},
         {"clustering_sample_size": 2.5},
+        {"clustering_sample_size": True},
+        {"n_jobs": True},
+        {"optimization": "invalid"},
+        {"integer_as_categorical": 1},
+        {"add_missing_indicators": 0},
+        {"max_second_eigenvalue": None},
+        {"max_second_eigenvalue": np.nan},
+        {"max_second_eigenvalue": np.inf},
+        {"supervised_weight": np.nan},
+        {"proportion": np.inf},
     ):
-        selector = VarClusACE(optimization="fast", quality="fast", n_jobs=1, **kwargs)
+        params = {"optimization": "fast", "quality": "fast", "n_jobs": 1}
+        params.update(kwargs)
+        selector = VarClusACE(**params)
         with np.testing.assert_raises(ValueError):
             selector.fit(X, y)

@@ -87,7 +87,7 @@ The arithmetic is:
     "n_selected_encoded_features": 42,
     "target_type": "binary",
     "encoding_mode": "woe",
-    "quality": "balanced",
+    "quality": "fast",
     "output": "encoded",
 }
 ```
@@ -100,7 +100,7 @@ Because this is binary WOE, each selected original feature contributes one encod
 {
     "encoding": "woe",
     "optimization": "fast",
-    "quality": "balanced",
+    "quality": "fast",
     "screening": "auto",
     "max_second_eigenvalue": 1.0,
     "supervised_weight": 0.58,
@@ -116,7 +116,7 @@ Because this is binary WOE, each selected original feature contributes one encod
 }
 ```
 
-`optimization` resolves to `fast` because $500{,}000\times150=75{,}000{,}000>50{,}000{,}000$. `quality` remains `balanced` because only 134 active variables enter clustering, below the 256-variable threshold.
+`optimization` resolves to `fast` because the data has 500,000 rows. `quality` also resolves to `fast`: both 134 active variables (above 128) and 500,000 rows (at least 25,000) meet its automatic threshold.
 
 ## Hypothetical cluster extract
 

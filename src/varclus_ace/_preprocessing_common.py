@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
@@ -11,13 +11,36 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.utils.multiclass import type_of_target
 from sklearn.utils.validation import check_is_fitted
 
-from ._native_kernels import _categorical_mapping, assign_mapped_codes
+from ._native_kernels import _categorical_mapping, assign_mapped_codes, assign_transform_codes
 from ._native_kernels import numeric_codes as _numeric_codes
-from ._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX, _FeatureState
+from ._preprocessing_types import _MISSING, _VALUE_PREFIX, _FeatureState
+
+if TYPE_CHECKING:
+    from .preprocessing import MixedDataEncoder
+
+
+def _is_integer_parameter(value: Any) -> bool:
+    return isinstance(value, (int, np.integer)) and not isinstance(value, (bool, np.bool_))
+
+
+def _is_finite_number(value: Any) -> bool:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        return False
+    try:
+        return bool(np.isfinite(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _is_boolean_or_auto(value: Any) -> bool:
+    return type(value) is bool or (isinstance(value, str) and value == 'auto')
 
 
 class _CommonMixin:
     def _to_frame(self, X: Any, *, fitting: bool) -> pd.DataFrame:
+        self = cast("MixedDataEncoder", self)
         if isinstance(X, pd.DataFrame):
             frame = X
         else:
@@ -32,10 +55,10 @@ class _CommonMixin:
                     raise ValueError(f'X has {array.shape[1]} columns; expected {len(self.feature_names_in_)}.')
                 columns = list(self.feature_names_in_)
             frame = pd.DataFrame(array, columns=columns)
+        if frame.columns.duplicated().any():
+            duplicates = frame.columns[frame.columns.duplicated()].tolist()
+            raise ValueError(f'Duplicate column names are not supported: {duplicates}')
         if fitting:
-            if frame.columns.duplicated().any():
-                duplicates = frame.columns[frame.columns.duplicated()].tolist()
-                raise ValueError(f'Duplicate column names are not supported: {duplicates}')
             return frame
         if frame.shape[1] != len(self.feature_names_in_):
             raise ValueError(f'X has {frame.shape[1]} columns; expected {len(self.feature_names_in_)}.')
@@ -45,6 +68,7 @@ class _CommonMixin:
         return frame.loc[:, self.feature_names_in_]
 
     def _prepare_target(self, y: Any | None, n_samples: int) -> dict[str, Any]:
+        self = cast("MixedDataEncoder", self)
         if y is None:
             if self.encoding not in {'auto', 'unsupervised'}:
                 raise ValueError(f'encoding={self.encoding!r} requires y.')
@@ -92,6 +116,7 @@ class _CommonMixin:
         return {'mode': 'unsupervised', 'target_type': target_type, 'values': None}
 
     def _make_fold_ids(self, y: np.ndarray | None, target_type: str, n_samples: int) -> np.ndarray | None:
+        self = cast("MixedDataEncoder", self)
         if y is None:
             return None
         requested = max(2, int(self.cv))
@@ -114,6 +139,7 @@ class _CommonMixin:
         return fold_ids
 
     def _infer_feature_kinds(self, frame: pd.DataFrame) -> dict[str, str]:
+        self = cast("MixedDataEncoder", self)
         categorical_overrides = self._resolve_feature_overrides(self.categorical_features, frame.columns)
         numerical_overrides = self._resolve_feature_overrides(self.numerical_features, frame.columns)
         overlap = categorical_overrides & numerical_overrides
@@ -144,6 +170,7 @@ class _CommonMixin:
         return result
 
     def _integer_should_be_categorical(self, series: pd.Series, n_samples: int) -> bool:
+        self = cast("MixedDataEncoder", self)
         if self.integer_as_categorical is False:
             return False
         if self.integer_as_categorical is True:
@@ -169,15 +196,16 @@ class _CommonMixin:
         return resolved
 
     def _numeric_values(self, series: pd.Series, kind: str) -> np.ndarray:
+        self = cast("MixedDataEncoder", self)
         if kind == 'datetime':
-            converted = pd.to_datetime(series, errors='coerce')
-            values = converted.astype('int64', copy=False).to_numpy(dtype=np.float64)
-            values[converted.isna().to_numpy()] = np.nan
-            values /= 86400000000000.0
-            return values
+            converted = pd.to_datetime(series, errors='coerce', utc=True)
+            utc_naive = converted.dt.tz_localize(None)
+            days = (utc_naive - pd.Timestamp('1970-01-01')) / np.timedelta64(1, 'D')
+            return days.to_numpy(dtype=np.float64)
         return pd.to_numeric(series, errors='coerce').to_numpy(dtype=np.float64)
 
     def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
+        self = cast("MixedDataEncoder", self)
         finite = values[np.isfinite(values)]
         if finite.size == 0:
             return [1]
@@ -196,6 +224,7 @@ class _CommonMixin:
         return sorted({max(2, value) for value in candidates})
 
     def _make_numeric_codes(self, values: np.ndarray, requested_bins: int) -> tuple[np.ndarray, np.ndarray, int, int | None]:
+        self = cast("MixedDataEncoder", self)
         return _numeric_codes(
             values,
             requested_bins,
@@ -211,6 +240,7 @@ class _CommonMixin:
         return (_VALUE_PREFIX + values).fillna(_MISSING)
 
     def _make_categorical_codes(self, series: pd.Series) -> tuple[np.ndarray, dict[str, int], int]:
+        self = cast("MixedDataEncoder", self)
         normalized = self._normalize_categorical(series)
         mapping = _categorical_mapping(
             normalized,
@@ -223,7 +253,9 @@ class _CommonMixin:
         return (codes, mapping, len(mapping))
 
     def _transform_feature(self, series: pd.Series, state: _FeatureState) -> np.ndarray:
+        self = cast("MixedDataEncoder", self)
         if state.mode == 'robust':
+            assert state.median is not None and state.scale is not None
             values = self._numeric_values(series, state.kind)
             missing = ~np.isfinite(values)
             transformed = (np.where(missing, state.median, values) - float(state.median)) / float(state.scale)
@@ -251,11 +283,7 @@ class _CommonMixin:
                 if prefixed
                 else series.astype('string').fillna(_MISSING)
             )
-            rare_code = mapping.get(_RARE, -1)
-            mapped = normalized.map(mapping)
-            if _MISSING not in mapping:
-                mapped = mapped.mask(normalized.eq(_MISSING), -1)
-            codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
+            codes = assign_transform_codes(normalized, mapping)
         encoding = np.asarray(state.full_encoding, dtype=np.float64)
         unknown = np.asarray(state.unknown_encoding, dtype=np.float64)
         if encoding.ndim == 1:
@@ -270,6 +298,7 @@ class _CommonMixin:
         return output
 
     def _resolve_optimization(self, n_samples: int, n_features: int) -> str:
+        self = cast("MixedDataEncoder", self)
         if self.optimization in {'fast', 'balanced', 'thorough'}:
             return self.optimization
         if self.optimization != 'auto':
@@ -282,12 +311,14 @@ class _CommonMixin:
         return 'thorough'
 
     def _resolve_n_jobs(self, n_samples: int, n_features: int) -> int:
+        self = cast("MixedDataEncoder", self)
         if self.n_jobs is not None:
             return int(self.n_jobs)
         return -1 if n_samples * n_features >= 500_000 and n_features >= 8 else 1
 
     def _candidate_smoothing(self) -> list[float]:
-        if isinstance(self.smoothing, (int, float)):
+        self = cast("MixedDataEncoder", self)
+        if _is_finite_number(self.smoothing):
             value = float(self.smoothing)
             if value <= 0:
                 raise ValueError('smoothing must be positive.')
@@ -301,6 +332,7 @@ class _CommonMixin:
         return [0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0]
 
     def _resolve_missing_indicator(self, has_missing: bool) -> bool:
+        self = cast("MixedDataEncoder", self)
         if self.add_missing_indicators is True:
             return True
         if self.add_missing_indicators is False:
@@ -310,34 +342,45 @@ class _CommonMixin:
         return bool(has_missing)
 
     def _validate_params(self) -> None:
-        if self.encoding not in {'auto', 'woe', 'target', 'target_mean', 'multiclass_woe', 'unsupervised'}:
+        self = cast("MixedDataEncoder", self)
+        if not isinstance(self.encoding, str) or self.encoding not in {'auto', 'woe', 'target', 'target_mean', 'multiclass_woe', 'unsupervised'}:
             raise ValueError('Unsupported encoding mode.')
-        if not (isinstance(self.max_bins, (int, np.integer)) or self.max_bins == 'auto'):
+        if not isinstance(self.optimization, str) or self.optimization not in {'auto', 'fast', 'balanced', 'thorough'}:
+            raise ValueError("optimization must be 'auto', 'fast', 'balanced', or 'thorough'.")
+        if not _is_boolean_or_auto(self.integer_as_categorical):
+            raise ValueError("integer_as_categorical must be True, False, or 'auto'.")
+        if not _is_boolean_or_auto(self.add_missing_indicators):
+            raise ValueError("add_missing_indicators must be True, False, or 'auto'.")
+        if not (_is_integer_parameter(self.max_bins) or self.max_bins == 'auto'):
             raise ValueError("max_bins must be an integer or 'auto'.")
-        if isinstance(self.max_bins, (int, np.integer)) and self.max_bins < 2:
+        if _is_integer_parameter(self.max_bins) and int(self.max_bins) < 2:
             raise ValueError('max_bins must be at least 2.')
-        if not isinstance(self.max_categories, (int, np.integer)) or self.max_categories < 2:
+        if not _is_integer_parameter(self.max_categories) or self.max_categories < 2:
             raise ValueError('max_categories must be an integer of at least 2.')
-        if not isinstance(self.min_category_count, (int, np.integer)) or self.min_category_count < 1:
+        if not _is_integer_parameter(self.min_category_count) or self.min_category_count < 1:
             raise ValueError('min_category_count must be a positive integer.')
-        if not 0 <= self.rare_category_fraction < 1:
+        if not _is_finite_number(self.rare_category_fraction) or not 0 <= self.rare_category_fraction < 1:
             raise ValueError('rare_category_fraction must be in [0, 1).')
-        if not isinstance(self.cv, (int, np.integer)) or self.cv < 2:
+        if not _is_integer_parameter(self.cv) or self.cv < 2:
             raise ValueError('cv must be an integer of at least 2.')
         if (
-            not isinstance(self.tuning_sample_size, (int, np.integer))
+            not _is_integer_parameter(self.tuning_sample_size)
             or self.tuning_sample_size < 2
         ):
             raise ValueError('tuning_sample_size must be an integer of at least 2.')
         if self.n_jobs is not None and (
-            not isinstance(self.n_jobs, (int, np.integer)) or self.n_jobs == 0
+            not _is_integer_parameter(self.n_jobs) or self.n_jobs == 0
         ):
             raise ValueError('n_jobs must be a non-zero integer or None.')
+        if self.smoothing != 'auto' and (
+            not _is_finite_number(self.smoothing) or float(self.smoothing) <= 0
+        ):
+            raise ValueError("smoothing must be a positive finite number or 'auto'.")
         try:
             output_dtype = np.dtype(self.output_dtype)
         except (TypeError, ValueError) as error:
             raise ValueError('output_dtype must be a valid floating NumPy dtype.') from error
         if not np.issubdtype(output_dtype, np.floating):
             raise ValueError('output_dtype must be a floating NumPy dtype.')
-        if self.woe_clip <= 0:
-            raise ValueError('woe_clip must be positive.')
+        if not _is_finite_number(self.woe_clip) or float(self.woe_clip) <= 0:
+            raise ValueError('woe_clip must be positive and finite.')

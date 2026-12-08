@@ -19,7 +19,7 @@ This page is the authoritative boundary between current behavior and future inte
 - wgpu compute-shader correlation kernel;
 - hardware-adapter discovery through wgpu;
 - resilient GPU preference with automatic Rust/NumPy CPU fallback;
-- conservative automatic CPU/GPU break-even policy;
+- automatic CPU selection without GPU discovery;
 - backend, device, and fallback telemetry;
 - NumPy reference backend for parity testing and fallback;
 - source builds and wheel workflows for macOS, Windows, and Linux;
@@ -36,14 +36,12 @@ selector = VarClusACE()
 With `backend="auto"`:
 
 1. if the native extension is unavailable, the NumPy reference backend is used;
-2. below the GPU threshold, Rust pair-dots are used only while the matrix has at most 3,000 rows and 16 columns; larger CPU Gram products use NumPy BLAS;
-3. above the threshold, the runtime probes a high-performance adapter;
-4. a real hardware adapter can execute the wgpu kernel;
-5. a GPU error under automatic mode falls back to the faster CPU Gram product and records the reason.
+2. Rust pair-dots are used only while the matrix has at most 3,000 rows and 16 columns; larger CPU Gram products use NumPy BLAS;
+3. GPU discovery is skipped. Request `backend="gpu"` to try the wgpu kernel.
 
 `backend="gpu"` is resilient: it prefers hardware GPU execution and falls back to Rust CPU, then NumPy CPU, if GPU execution is unavailable or fails.
 
-The alpha break-even heuristic is deliberately conservative and is not a permanent public threshold.
+Automatic GPU dispatch can be reconsidered when a measured device-specific break-even point is available.
 
 ## GPU portability
 

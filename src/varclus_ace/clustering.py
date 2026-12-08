@@ -66,6 +66,8 @@ def _safe_correlation(X: np.ndarray) -> np.ndarray:
         raise ValueError("X must be two-dimensional.")
     if values.shape[1] == 0:
         return np.empty((0, 0), dtype=np.float64)
+    if values.shape[0] == 0:
+        return np.eye(values.shape[1], dtype=np.float64)
     means = values.mean(axis=0)
     centered = values - means
     scales = np.sqrt(np.mean(centered * centered, axis=0))
@@ -210,6 +212,7 @@ def _initial_split(
 ) -> tuple[list[int], list[int]]:
     factors = _ensure_eigen(_cluster_factors(corr, cluster, cache))
     sub = factors.sub
+    assert factors.top_vectors is not None
     rotated = _quartimax_two(factors.top_vectors)
     c1 = np.abs(_component_correlations(sub, rotated[:, 0]))
     c2 = np.abs(_component_correlations(sub, rotated[:, 1]))
@@ -230,6 +233,7 @@ def _leading_component(
     cache: dict[tuple[int, ...], _ClusterFactors] | None = None,
 ) -> tuple[np.ndarray, float]:
     factors = _ensure_eigen(_cluster_factors(matrix, cluster, cache))
+    assert factors.dominant_vector is not None and factors.dominant_value is not None
     return factors.dominant_vector, float(factors.dominant_value)
 
 
@@ -288,6 +292,8 @@ def _rank_one_removal_upper(factors: _ClusterFactors, position: int) -> float:
     Every other direction of the true matrix is at most λ2, so this is also
     an upper bound on the principal submatrix.
     """
+    assert factors.dominant_value is not None
+    assert factors.top_values is not None and factors.dominant_vector is not None
     lam1 = float(factors.dominant_value)
     lam2 = float(factors.top_values[1])
     component = float(factors.dominant_vector[position])
@@ -385,6 +391,9 @@ def _trial_principal_objective(
         donor, receiver = right, left
     donor_factors = _ensure_eigen(_cluster_factors(matrix, donor, cache))
     receiver_factors = _ensure_eigen(_cluster_factors(matrix, receiver, cache))
+    assert receiver_factors.dominant_vector is not None
+    assert receiver_factors.dominant_value is not None
+    assert receiver_factors.top_values is not None
     removed = _rank_one_removal_upper(donor_factors, donor.index(feature))
     border = np.asarray(matrix[receiver, feature], dtype=np.float64).reshape(-1)
     vector = np.asarray(receiver_factors.dominant_vector, dtype=np.float64).reshape(-1)
@@ -409,6 +418,7 @@ def _score_component(
     if component == "centroid":
         return factors.centroid_vector, factors.centroid_quad
     factors = _ensure_eigen(factors)
+    assert factors.dominant_vector is not None and factors.dominant_quad is not None
     return factors.dominant_vector, float(factors.dominant_quad)
 
 
@@ -492,6 +502,8 @@ def _training_location(
     if n_features == 0:
         empty = np.empty(0, dtype=np.float64)
         return empty, empty
+    if values.shape[0] == 0:
+        return np.zeros(n_features, dtype=np.float64), np.ones(n_features, dtype=np.float64)
     means = np.asarray(values.mean(axis=0), dtype=np.float64).copy()
     if not standardize:
         return means, np.ones(n_features, dtype=np.float64)
@@ -579,6 +591,7 @@ def _explained_proportion(
         explained = factors.centroid_quad
     else:
         _ensure_eigen(factors)
+        assert factors.top_values is not None
         explained = float(factors.top_values[0])
     if factors.trace <= _EPS:
         return 0.0
@@ -636,8 +649,20 @@ def cluster_variables(
         raise ValueError("matrix must be 'correlation' or 'covariance'.")
     if backend not in {"auto", "python", "rust", "gpu"}:
         raise ValueError("backend must be 'auto', 'python', 'rust', or 'gpu'.")
+    if max_clusters is not None and (
+        isinstance(max_clusters, (bool, np.bool_))
+        or not isinstance(max_clusters, (int, np.integer))
+        or max_clusters < 1
+    ):
+        raise ValueError("max_clusters must be a positive integer or None.")
 
     values = np.asarray(X, dtype=np.float64)
+    if values.ndim != 2:
+        raise ValueError("X must be two-dimensional.")
+    if feature_names is not None and len(feature_names) != values.shape[1]:
+        raise ValueError(
+            f"feature_names has {len(feature_names)} entries; expected {values.shape[1]}."
+        )
     if matrix == "covariance":
         if backend in {"rust", "gpu"}:
             raise ValueError(
@@ -708,10 +733,14 @@ def cluster_variables(
             if len(cluster) <= 1:
                 continue
             factors = _ensure_eigen(_cluster_factors(corr, cluster, factor_cache))
+            assert factors.top_values is not None
             second = float(factors.top_values[1])
-            if second_eigenvalue_active and second > resolved_second_eigenvalue:
-                eig_candidates.append((second, idx))
+            if second_eigenvalue_active:
+                assert resolved_second_eigenvalue is not None
+                if second > resolved_second_eigenvalue:
+                    eig_candidates.append((second, idx))
             if proportion_active:
+                assert resolved_proportion is not None
                 explained = _explained_proportion(factors, component)
                 if explained < resolved_proportion:
                     prop_candidates.append((explained, idx))
@@ -797,11 +826,21 @@ def _legacy_principal_correlation_tables(
     factors = [
         _ensure_eigen(_cluster_factors(corr, cluster, cache)) for cluster in clusters
     ]
-    sigmas = [np.sqrt(max(float(item.dominant_quad), _EPS)) for item in factors]
+    dominant_vectors: list[np.ndarray] = []
+    dominant_values: list[float] = []
+    top_values: list[np.ndarray] = []
+    sigmas: list[float] = []
+    for item in factors:
+        assert item.dominant_vector is not None and item.dominant_value is not None
+        assert item.dominant_quad is not None and item.top_values is not None
+        dominant_vectors.append(item.dominant_vector)
+        dominant_values.append(item.dominant_value)
+        top_values.append(item.top_values)
+        sigmas.append(float(np.sqrt(max(item.dominant_quad, _EPS))))
     rows: list[dict[str, Any]] = []
     for cluster_id, cluster in enumerate(clusters):
-        vector = factors[cluster_id].dominant_vector
-        variance = float(factors[cluster_id].dominant_value)
+        vector = dominant_vectors[cluster_id]
+        variance = dominant_values[cluster_id]
         sigma = sigmas[cluster_id]
         for local_idx, feature in enumerate(cluster):
             coefficients[feature, cluster_id] = float(vector[local_idx])
@@ -811,7 +850,7 @@ def _legacy_principal_correlation_tables(
             for other_id, other in enumerate(clusters):
                 if other_id == cluster_id:
                     continue
-                other_vector = factors[other_id].dominant_vector
+                other_vector = dominant_vectors[other_id]
                 covariance = float(corr[feature, other] @ other_vector)
                 competitors.append((covariance / sigmas[other_id]) ** 2)
             rs_nearest = max(competitors) if competitors else 0.0
@@ -832,7 +871,7 @@ def _legacy_principal_correlation_tables(
 
     cluster_rows = []
     for cluster_id, cluster in enumerate(clusters):
-        vals = factors[cluster_id].top_values
+        vals = top_values[cluster_id]
         cluster_rows.append(
             {
                 "cluster": cluster_id,
@@ -865,6 +904,8 @@ def _component_tables(
             )
         else:
             _ensure_eigen(item)
+            assert item.dominant_vector is not None
+            assert item.dominant_value is not None and item.dominant_quad is not None
             vector, variance, quad = (
                 item.dominant_vector,
                 float(item.dominant_value),
@@ -883,6 +924,8 @@ def _component_tables(
                     other_quad = other_factors.centroid_quad
                 else:
                     _ensure_eigen(other_factors)
+                    assert other_factors.dominant_vector is not None
+                    assert other_factors.dominant_quad is not None
                     other_vector = other_factors.dominant_vector
                     other_quad = float(other_factors.dominant_quad)
                 competitors.append(
@@ -914,6 +957,7 @@ def _component_tables(
     for cluster_id, cluster in enumerate(clusters):
         item = _ensure_eigen(factors[cluster_id])
         vals = item.top_values
+        assert vals is not None
         cluster_rows.append(
             {
                 "cluster": cluster_id,

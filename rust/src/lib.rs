@@ -51,11 +51,11 @@ fn correlation_cpu<'py>(
     let shape = x.shape();
     let rows = shape[0];
     let cols = shape[1];
-    let owned = x.as_array().to_owned();
+    ensure_rectangular(x.len(), rows, cols).map_err(PyValueError::new_err)?;
+    let owned = x.as_array().as_standard_layout().into_owned();
     let data = owned
         .as_slice()
         .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?;
-    ensure_rectangular(data.len(), rows, cols).map_err(PyValueError::new_err)?;
 
     let result = py.detach(|| cpu::correlation(data, rows, cols));
     let array = numpy::ndarray::Array2::from_shape_vec((cols, cols), result)
@@ -105,11 +105,11 @@ fn correlation_gpu<'py>(
     let shape = x.shape();
     let rows = shape[0];
     let cols = shape[1];
-    let owned = x.as_array().to_owned();
+    ensure_rectangular(x.len(), rows, cols).map_err(PyValueError::new_err)?;
+    let owned = x.as_array().as_standard_layout().into_owned();
     let data = owned
         .as_slice()
         .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?;
-    ensure_rectangular(data.len(), rows, cols).map_err(PyValueError::new_err)?;
 
     let result = py
         .detach(|| gpu::correlation(data, rows, cols))

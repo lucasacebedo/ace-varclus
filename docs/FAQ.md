@@ -66,7 +66,7 @@ No. `VarClusACE()` clusters by the leading eigenvector of a correlation matrix a
 
 ## Is there a GPU backend?
 
-Yes. The native extension includes a portable wgpu/WGSL correlation kernel. On supported systems wgpu can use platform backends such as Metal, Direct3D 12, or Vulkan. `backend="auto"` dispatches only above a conservative workload threshold; `backend="gpu"` prefers GPU and falls back safely to CPU if unavailable or if execution fails. There is no separate CUDA-specific implementation.
+Yes. The native extension includes a portable wgpu/WGSL correlation kernel. On supported systems wgpu can use platform backends such as Metal, Direct3D 12, or Vulkan. `backend="gpu"` prefers GPU and falls back safely to CPU if unavailable or if execution fails. The default `backend="auto"` uses the measured CPU path without device discovery. There is no separate CUDA-specific implementation.
 
 ## Is the current engine written in Rust?
 

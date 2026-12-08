@@ -22,7 +22,7 @@ No manual imputation, one-hot encoding, WOE calculation, feature-type declaratio
 
 `0.4.0-alpha.5`
 
-The default clustering runtime uses the measured faster CPU Gram product: Rust pair-dots for tiny matrices (at most 3,000 rows and 16 columns) and NumPy BLAS above that. Sufficiently large workloads can still be dispatched to the GPU kernel. `backend="rust"` forces the native correlation kernel. NumPy remains the correctness reference.
+The default clustering runtime uses the measured faster CPU Gram product: Rust pair-dots for tiny matrices (at most 3,000 rows and 16 columns) and NumPy BLAS above that. The GPU kernel is available with `backend="gpu"`. `backend="rust"` forces the native correlation kernel. NumPy remains the correctness reference.
 
 ## What the default does
 
@@ -40,7 +40,7 @@ The default clustering runtime uses the measured faster CPU Gram product: Rust p
 | Predictive weight | Adapted to leakage-resistant OOF signal. |
 | Representatives | One, or two when a cluster remains materially multidimensional. |
 | Native backend | Rust assigns categorical row codes after the pandas ranking, and bins numeric columns, when the extension is installed. Correlation uses Rust only while it beat NumPy BLAS. |
-| GPU | Automatic only above a conservative workload threshold; otherwise the faster CPU Gram. |
+| GPU | Explicit with `backend="gpu"`; automatic mode avoids device discovery and transfer overhead. |
 
 Backend selection is normally automatic:
 
@@ -48,7 +48,7 @@ Backend selection is normally automatic:
 selector = VarClusACE()               # backend="auto"
 selector.fit(X_train, y_train)
 
-print(selector.backend_)              # "rust", "gpu", or "python"
+print(selector.backend_)              # "rust" or "python" in auto mode
 print(selector.device_)               # GPU device when used
 print(selector.backend_reason_)       # planner decision/fallback reason
 ```

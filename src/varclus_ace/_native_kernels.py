@@ -8,15 +8,18 @@ extension can replace a kernel only when it matches the reference and is faster.
 
 from __future__ import annotations
 
+from importlib import import_module
 from math import ceil
+from types import ModuleType
 
 import numpy as np
 import pandas as pd
 
 from ._preprocessing_types import _MISSING, _RARE
 
+_native: ModuleType | None
 try:
-    from . import _native
+    _native = import_module("._native", package=__package__)
 except ImportError:
     _native = None
 
@@ -35,14 +38,16 @@ def native_kernels_available() -> bool:
     return _native is not None
 
 
-def prefer_rust_gram(rows: int, cols: int) -> bool:
+def prefer_rust_gram(rows: int, cols: int, *, available: bool | None = None) -> bool:
     """Return whether automatic correlation should use the Rust Gram product.
 
     The cutoff is the region where Rust pair-dots beat NumPy BLAS on the
     recorded machine and still matched the reference within 1e-10. Larger
     products stay on NumPy. ``backend="rust"`` still forces the native kernel.
     """
-    if _native is None:
+    if available is None:
+        available = _native is not None
+    if not available:
         return False
     return rows <= _RUST_GRAM_MAX_ROWS and cols <= _RUST_GRAM_MAX_COLUMNS
 
@@ -156,6 +161,39 @@ def assign_mapped_codes(normalized: pd.Series, mapping: dict[str, int]) -> np.nd
     return mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
 
 
+def assign_transform_codes(normalized: pd.Series, mapping: dict[str, int]) -> np.ndarray:
+    """Map fitted categories, keeping unknown and new-missing semantics.
+
+    The native assignment kernel requires a rare bucket. Add a temporary one
+    when the fitted mapping has none, then convert its code back to -1. A new
+    missing value is always unknown unless missing occurred during fitting.
+    """
+    rare_code = mapping.get(_RARE, -1)
+    if _USE_RUST_CATEGORICAL and _native is not None:
+        try:
+            categories = list(mapping)
+            if rare_code < 0:
+                categories.append(_RARE)
+            array = np.ascontiguousarray(
+                normalized.to_numpy(dtype=object, copy=False), dtype=object
+            )
+            codes = np.asarray(
+                _native.assign_categorical_codes(array, categories, _RARE),
+                dtype=np.int32,
+            )
+            if rare_code < 0:
+                codes[codes == len(mapping)] = -1
+            if _MISSING not in mapping:
+                codes[normalized.eq(_MISSING).to_numpy(dtype=bool)] = -1
+            return codes
+        except Exception:
+            pass
+    mapped = normalized.map(mapping)
+    if _MISSING not in mapping:
+        mapped = mapped.mask(normalized.eq(_MISSING), -1)
+    return mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
+
+
 def categorical_codes(
     series: pd.Series,
     *,
@@ -203,10 +241,7 @@ def numeric_codes_reference(
         rng = np.random.default_rng(random_state)
         sample = rng.choice(sample, size=tuning_sample_size, replace=False)
     quantiles = np.linspace(0.0, 1.0, requested_bins + 1)[1:-1]
-    try:
-        edges = np.quantile(sample, quantiles, method="linear")
-    except TypeError:
-        edges = np.quantile(sample, quantiles, interpolation="linear")
+    edges = np.quantile(sample, quantiles, method="linear")
     edges = np.unique(edges[np.isfinite(edges)])
     codes = np.searchsorted(edges, values, side="right").astype(np.int32)
     nonmissing_bins = int(edges.size + 1)

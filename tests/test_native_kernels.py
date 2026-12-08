@@ -4,8 +4,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import varclus_ace._native_kernels as kernels
 from varclus_ace._backend import _python_correlation, correlation_matrix
 from varclus_ace._native_kernels import (
+    assign_transform_codes,
     categorical_codes,
     categorical_codes_reference,
     categorical_codes_rust,
@@ -14,6 +16,7 @@ from varclus_ace._native_kernels import (
     numeric_codes_reference,
     numeric_codes_rust,
 )
+from varclus_ace._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX
 
 pytestmark = pytest.mark.skipif(not native_kernels_available(), reason="native extension is not built")
 
@@ -92,6 +95,25 @@ def test_categorical_high_cardinality_pool():
     )
 
 
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        {_VALUE_PREFIX + "a": 0},
+        {_VALUE_PREFIX + "a": 0, _RARE: 1},
+        {_VALUE_PREFIX + "a": 0, _MISSING: 1, _RARE: 2},
+    ],
+)
+def test_native_transform_codes_match_pandas_unknown_and_missing(mapping, monkeypatch):
+    normalized = pd.Series(
+        [_VALUE_PREFIX + "a", _VALUE_PREFIX + "unseen", _MISSING],
+        dtype="string",
+    )
+    native = assign_transform_codes(normalized, mapping)
+    monkeypatch.setattr(kernels, "_USE_RUST_CATEGORICAL", False)
+    reference = assign_transform_codes(normalized, mapping)
+    np.testing.assert_array_equal(native, reference)
+
+
 def test_numeric_bins_match_numpy_quantile_and_searchsorted():
     rng = np.random.default_rng(19)
     values = rng.normal(size=12_000)
@@ -135,6 +157,32 @@ def test_rust_correlation_matches_numpy_gram():
     auto, decision = correlation_matrix(wide, backend="auto")
     np.testing.assert_allclose(auto, reference_wide, rtol=1e-10, atol=1e-10)
     assert decision.actual == "python"
+
+
+def test_native_cpu_correlation_accepts_fortran_order():
+    from varclus_ace import _native
+
+    rng = np.random.default_rng(42)
+    values = np.asfortranarray(rng.normal(size=(500, 7)))
+    assert values.flags.f_contiguous and not values.flags.c_contiguous
+
+    actual = np.asarray(_native.correlation_cpu(values), dtype=np.float64)
+    np.testing.assert_allclose(actual, _python_correlation(values), rtol=1e-10, atol=1e-10)
+
+
+def test_native_gpu_correlation_handles_extreme_scales_and_fortran_order():
+    from varclus_ace import _native, gpu_info
+
+    if not gpu_info()["available"]:
+        pytest.skip("No hardware GPU adapter in this runner")
+
+    for scale in (np.float32(1e10), np.float32(1e-9)):
+        row = np.asarray([scale, -scale, scale, -scale], dtype=np.float32)
+        values = np.asfortranarray(np.column_stack((row, row)))
+        assert values.flags.f_contiguous and not values.flags.c_contiguous
+
+        actual = np.asarray(_native.correlation_gpu(values), dtype=np.float64)
+        np.testing.assert_allclose(actual, np.ones((2, 2)), rtol=1e-4, atol=1e-4)
 
 
 def test_tiny_gram_stays_on_rust_and_matches():

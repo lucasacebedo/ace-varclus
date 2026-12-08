@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import varclus_ace._backend as backend_mod
+import varclus_ace._native_kernels as kernels
 from varclus_ace import VarClusACE, gpu_info, native_available, native_version
 from varclus_ace.clustering import cluster_variables
 
@@ -49,6 +50,21 @@ def test_auto_backend_prefers_numpy_blas_above_the_rust_crossover():
     assert model.backend == "python"
     assert model.backend_reason is not None
     assert "NumPy" in model.backend_reason
+
+
+def test_auto_backend_uses_cpu_without_probing_gpu(monkeypatch):
+    X = _matrix(rows=1_000, cols=256)
+    monkeypatch.setattr(backend_mod, "_native", object())
+
+    def fail_if_gpu_called(*_args, **_kwargs):
+        raise AssertionError("automatic dispatch should not probe or call a GPU")
+
+    monkeypatch.setattr(backend_mod, "gpu_info", fail_if_gpu_called)
+    monkeypatch.setattr(backend_mod, "_gpu_correlation", fail_if_gpu_called)
+    _, decision = backend_mod.correlation_matrix(X)
+
+    assert decision.actual == "python"
+    assert decision.reason.startswith("automatic CPU selection")
 
 
 def test_selector_reports_backend_telemetry():
@@ -161,6 +177,7 @@ def test_gpu_runtime_failure_falls_back_to_rust_cpu(monkeypatch):
             return backend_mod._python_correlation(values)
 
     monkeypatch.setattr(backend_mod, "_native", BrokenGpuNative())
+    monkeypatch.setattr(kernels, "_native", None)
     X = _matrix(rows=150, cols=8)
 
     corr, decision = backend_mod.correlation_matrix(X, backend="gpu")

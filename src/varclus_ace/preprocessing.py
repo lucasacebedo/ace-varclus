@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.utils.validation import check_is_fitted, validate_data
+from sklearn.utils.validation import check_is_fitted
 
 from ._preprocessing_common import _CommonMixin
 from ._preprocessing_fit import _FitMixin
@@ -52,10 +52,19 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
 
     def transform(self, X: Any) -> np.ndarray:
         check_is_fitted(self, 'feature_states_')
-        validate_data(self, X, reset=False, skip_check_array=True)
+        return self._transform_selected(X, range(len(self.feature_states_)))
+
+    def _transform_selected(self, X: Any, feature_indices: Any) -> np.ndarray:
+        """Transform only the requested original features, in their given order.
+
+        Each selected feature contributes all of its encoded output columns.
+        This is used by the selector after it has fixed its feature set.
+        """
+        check_is_fitted(self, 'feature_states_')
         frame = self._to_frame(X, fitting=False)
         blocks: list[np.ndarray] = []
-        for state in self.feature_states_:
+        for index in feature_indices:
+            state = self.feature_states_[int(index)]
             block = self._transform_feature(frame[state.name], state)
             blocks.append(block)
         if not blocks:

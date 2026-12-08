@@ -2,6 +2,17 @@
 
 The benchmark directory contains reproducible synthetic reference-engine measurements. It is not a leaderboard and does not establish a universal acceleration claim.
 
+## Selected transform
+
+`benchmark_selected_transform.py` fits the no-argument selector on 256 correlated features, then compares its `transform` against encoding all fitted features and slicing the selected columns. It checks exact output parity and reports both median times and their ratio. The default categorical case exercises Rust category assignment when the native extension is installed.
+
+```bash
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python benchmarks/benchmark_selected_transform.py --kind categorical
+```
+
+The high-redundancy shape normally selects one feature. Its speedup is specific to that selection rate and the recorded machine; `fit` is timed separately and is not included in the transform ratio.
+
 ## Run
 
 ```bash

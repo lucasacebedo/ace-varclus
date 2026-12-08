@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -182,6 +184,109 @@ def test_all_missing_constant_and_datetime_columns_do_not_fail():
     assert "datetime" in set(encoder.feature_diagnostics()["kind"])
 
 
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_datetime_values_use_epoch_days_at_every_pandas_resolution(unit):
+    series = pd.Series(
+        np.array(
+            [
+                np.datetime64("1970-01-01T00:00:00", unit),
+                np.datetime64("1970-01-02T12:00:00", unit),
+                np.datetime64("NaT", unit),
+            ]
+        )
+    )
+    encoder = MixedDataEncoder()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        values = encoder._numeric_values(series, "datetime")
+
+    np.testing.assert_allclose(values[:2], [0.0, 1.5])
+    assert np.isnan(values[2])
+
+
+def test_datetime_values_normalize_mixed_timezones_to_utc():
+    series = pd.Series(
+        [
+            "1970-01-01T00:00:00+00:00",
+            "1970-01-01T01:00:00+01:00",
+            "1970-01-02T00:00:00-03:00",
+            None,
+        ]
+    )
+    encoder = MixedDataEncoder()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        values = encoder._numeric_values(series, "datetime")
+
+    np.testing.assert_allclose(values[:3], [0.0, 0.0, 1.125])
+    assert np.isnan(values[3])
+
+
+def test_transform_accepts_reordered_dataframe_and_numpy_without_name_warning():
+    frame = pd.DataFrame({"first": np.arange(60.0), "second": np.arange(60.0) ** 2})
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1).fit(frame)
+    expected = encoder.transform(frame)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        reordered = encoder.transform(frame[["second", "first"]])
+        array = encoder.transform(frame.to_numpy())
+
+    np.testing.assert_array_equal(reordered, expected)
+    np.testing.assert_array_equal(array, expected)
+    assert not caught
+
+    duplicate = frame.copy()
+    duplicate.columns = ["first", "first"]
+    with pytest.raises(ValueError, match="Duplicate column names"):
+        encoder.transform(duplicate)
+    with pytest.raises(ValueError, match="missing fitted columns"):
+        encoder.transform(frame.rename(columns={"second": "other"}))
+
+
+def test_transform_with_integer_dataframe_columns_has_no_feature_name_warning():
+    frame = pd.DataFrame({0: np.arange(60.0), 1: np.arange(60.0) ** 2})
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1).fit(frame)
+    expected = encoder.transform(frame)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        reordered = encoder.transform(frame[[1, 0]])
+        array = encoder.transform(frame.to_numpy())
+
+    np.testing.assert_array_equal(reordered, expected)
+    np.testing.assert_array_equal(array, expected)
+    assert not caught
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_bins": True},
+        {"max_categories": True},
+        {"min_category_count": True},
+        {"cv": True},
+        {"tuning_sample_size": True},
+        {"n_jobs": True},
+        {"rare_category_fraction": True},
+        {"optimization": "invalid"},
+        {"integer_as_categorical": 1},
+        {"add_missing_indicators": 0},
+        {"smoothing": np.nan},
+        {"smoothing": np.inf},
+        {"woe_clip": np.nan},
+        {"woe_clip": np.inf},
+    ],
+)
+def test_invalid_preprocessing_parameters_fail_before_fit(kwargs):
+    X = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0]})
+    y = np.array([0, 1, 0, 1])
+    with pytest.raises(ValueError):
+        MixedDataEncoder(**kwargs).fit(X, y)
+
+
 def test_fit_does_not_materialize_discarded_training_transform(monkeypatch):
     X, y = _binary_frame(n=240)
     encoder = MixedDataEncoder(optimization="fast", n_jobs=1)
@@ -323,6 +428,35 @@ def test_new_missing_does_not_fall_into_existing_rare_bucket():
 
     assert transformed[0, 0] == pytest.approx(float(state.unknown_encoding[0]))
     assert transformed[1, 0] == pytest.approx(rare_value)
+
+
+def test_transform_selected_matches_full_and_skips_unselected_features(monkeypatch):
+    n = 90
+    X = pd.DataFrame(
+        {
+            "keep_numeric": np.arange(n, dtype=float),
+            "skip": np.linspace(0.0, 1.0, n),
+            "keep_category": np.resize(["a", "b", "c"], n),
+        }
+    )
+    y = np.resize([0, 1, 2], n)
+    encoder = MixedDataEncoder(optimization="fast", cv=3, n_jobs=1)
+    encoder.fit(X, y)
+
+    probe = X.iloc[:6].copy()
+    probe.loc[0, "keep_category"] = "unseen"
+    probe.loc[1, "keep_category"] = None
+    full = encoder.transform(probe)
+    expected = full[:, np.isin(encoder.feature_groups_, [0, 2])]
+    original_transform_feature = encoder._transform_feature
+
+    def selected_only(series, state):
+        assert state.name != "skip"
+        return original_transform_feature(series, state)
+
+    monkeypatch.setattr(encoder, "_transform_feature", selected_only)
+    selected = encoder._transform_selected(probe, [0, 2])
+    np.testing.assert_array_equal(selected, expected)
 
 
 def test_empty_training_input_is_rejected_early():
