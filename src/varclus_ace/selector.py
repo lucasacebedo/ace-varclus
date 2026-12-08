@@ -567,6 +567,28 @@ class VarClusACE(TransformerMixin, BaseEstimator):
                 ]
 
         selected = sorted(set(selected))
+
+        # Supervised guardrail: clustering is a compression device, not a reason
+        # to discard the strongest standalone predictors.  Preserve a compact
+        # set of the best OOF predictors even when several fall in one cluster.
+        # This makes the default selector predictive-first while the residual
+        # score above still rewards complementary information.
+        predictive_guardrail: list[int] = []
+        if (
+            y is not None
+            and self.preprocessor_.target_type_ == "binary"
+            and signal_strength > 0.0
+            and self.active_feature_indices_.size
+        ):
+            active = np.asarray(self.active_feature_indices_, dtype=np.int64)
+            guard_count = min(10, max(1, int(np.ceil(np.sqrt(len(active))))))
+            order = np.lexsort((active, -predictive_score[active], -quality[active]))
+            predictive_guardrail = [
+                int(index) for index in active[order[:guard_count]]
+                if quality[int(index)] > 0.0
+            ]
+            selected = sorted(set(selected).union(predictive_guardrail))
+
         if not selected and self.active_feature_indices_.size:
             if table.empty:
                 selected = [int(self.active_feature_indices_[0])]
@@ -581,6 +603,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
                 ]
 
         self.representatives_per_cluster_ = representatives
+        self.predictive_guardrail_features_ = self.feature_names_in_[
+            np.asarray(predictive_guardrail, dtype=np.int64)
+        ]
         self.signal_strength_ = float(signal_strength)
         self.supervised_weight_ = float(weight)
         self.selected_feature_indices_ = np.asarray(selected, dtype=np.int64)
@@ -681,6 +706,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "supervised_weight": weight,
             "complementarity_weight": complementarity_weight,
             "signal_strength": signal_strength,
+            "predictive_guardrail_count": len(predictive_guardrail),
         }
         self.diagnostics_ = {
             "n_input_features": int(self.n_features_in_),
@@ -690,6 +716,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "n_encoded_features": int(len(encoded_names)),
             "n_clusters": int(len(self.cluster_model_.clusters)),
             "n_selected_original_features": int(len(self.selected_feature_indices_)),
+            "predictive_guardrail_count": int(len(predictive_guardrail)),
             "n_selected_encoded_features": int(len(self.selected_encoded_indices_)),
             "target_type": self.preprocessor_.target_type_,
             "encoding_mode": self.preprocessor_.mode_,
@@ -728,7 +755,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             or signal_strength <= 0.0
         ):
             return 0.0
-        return float(0.15 + 0.20 * signal_strength)
+        return float(0.25 + 0.30 * signal_strength)
 
     def _prepare_incremental_residual(
         self,
@@ -968,7 +995,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             or signal_strength <= 0.0
         ):
             return 0.0
-        return float(0.35 + 0.30 * signal_strength)
+        return float(0.55 + 0.30 * signal_strength)
 
     def _validate_params(self) -> None:
         if self.output not in {"encoded", "original"}:

@@ -161,3 +161,47 @@ def test_unsupervised_selection_disables_complementarity():
     selector = VarClusACE(optimization="fast", quality="fast", n_jobs=1)
     selector.fit(X)
     assert selector.best_params_["complementarity_weight"] == 0.0
+
+
+def test_binary_supervised_guardrail_preserves_strong_correlated_predictors():
+    rng = np.random.default_rng(2026)
+    n = 1400
+    latent = rng.normal(size=n)
+    y = (latent + rng.normal(scale=0.35, size=n) > 0).astype(int)
+    X = pd.DataFrame(
+        {
+            **{
+                f"strong_{i}": latent + rng.normal(scale=0.05 + 0.01 * i, size=n)
+                for i in range(6)
+            },
+            **{f"noise_{i}": rng.normal(size=n) for i in range(10)},
+        }
+    )
+    selector = VarClusACE(
+        optimization="fast",
+        quality="fast",
+        n_jobs=1,
+        random_state=2026,
+    )
+    selector.fit(X, y)
+
+    guard = set(selector.predictive_guardrail_features_.tolist())
+    selected = set(selector.selected_features_.tolist())
+    assert guard
+    assert guard <= selected
+    assert selector.best_params_["predictive_guardrail_count"] == len(guard)
+    assert selector.diagnostics_["predictive_guardrail_count"] == len(guard)
+    assert len(guard.intersection({f"strong_{i}" for i in range(6)})) >= 3
+
+
+def test_supervised_auto_weights_prioritize_prediction_and_complementarity():
+    X, y = _correlated_mixed_frame(n=800, seed=41)
+    selector = VarClusACE(
+        optimization="fast",
+        quality="fast",
+        n_jobs=1,
+        random_state=41,
+    )
+    selector.fit(X, y)
+    assert selector.supervised_weight_ >= 0.55
+    assert selector.best_params_["complementarity_weight"] >= 0.25
