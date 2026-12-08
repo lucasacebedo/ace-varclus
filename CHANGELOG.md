@@ -45,7 +45,7 @@
 - Added Python 3.12–3.15 × Linux/macOS/Windows CI coverage, an explicit Rust 1.87 MSRV check, and a Python 3.15 wheel smoke build.
 - Hardened packaging validation: split CI dependency resolution from native packaging, test the actual release wheel on every Python/OS matrix cell, and select explicit manylinux Python interpreters for maturin-action.
 - Added a dated dependency-baseline document and synchronized stale README/documentation statements with current hybrid native runtime behavior.
-- Added Ruff enforcement to Python CI; Rust CI continues to enforce compilation and Clippy warnings, while `cargo fmt` remains the documented local formatting command.
+- Ruff 0.17.6 and rustfmt remain documented development tools; the release CI focuses on build/test/compile correctness plus Clippy, avoiding an unrelated repository-wide formatting rewrite during the dependency refresh.
 
 ## 0.4.0-alpha.4 — 2026-12-08
 

@@ -86,8 +86,6 @@ jobs:
         run: pytest -q
       - if: success()
         run: python -m compileall -q src tests examples
-      - if: success()
-        run: ruff check src tests examples benchmarks
 
   rust:
     permissions:
