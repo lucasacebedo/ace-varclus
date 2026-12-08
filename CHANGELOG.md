@@ -6,7 +6,7 @@
 
 - Froze the current `cluster_variables` Python-reference output (partition, $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion`) in `tests/fixtures/cluster_variables_parity.json`.
 - Recorded that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles.
-- Aligned the `balanced` parity fixture with main: `balanced` uses nearest-component reassignment, and only `exact` keeps a local move when $J$ improves by more than $10^{-10}$.
+- Kept the alpha.4 restore of bounded ambiguous-move verification on `balanced`. On the frozen local-search matrix that search reaches the same partition as `exact`; `fast` stays on nearest-component reassignment.
 
 ### Added
 
@@ -16,6 +16,30 @@
 ### Documentation
 
 - Documented the clustering options and the differences that remain: divisor $n$, the 181-angle grid, and the historical `max_clusters` threshold.
+
+## 0.4.0-alpha.4 — 2026-12-08
+
+- Completed a repository-wide stabilization/debug pass after the interactive-performance changes.
+- Removed discarded training-output materialization from `MixedDataEncoder.fit()`.
+- Removed discarded selected-output materialization from `VarClusACE.fit()`.
+- Added correlation-result shape and finiteness validation for accelerated backends.
+- Fixed explicit Rust failure handling so the same failing native CPU kernel is not retried before NumPy fallback.
+- Added forced-failure regression tests for Rust failure, non-finite native output, and GPU runtime failure with Rust CPU fallback.
+- Added regression tests proving plain `fit()` does not execute discarded output transforms.
+- Reconciled API/default documentation with the actual 0.4 execution planner and resilient GPU semantics.
+- Corrected stale package-version references and malformed Markdown in the API reference.
+- Made continuous multioutput target handling reachable and normalized `(n, 1)` targets to one dimension.
+- Rejected `encoding="target"` for multiclass instead of silently executing multiclass WOE under the wrong requested mode.
+- Prevented collisions between real categorical values and internal missing/rare sentinels while retaining transform compatibility with older alpha fitted states.
+- Restored the rule that a newly observed missing category uses the unknown fallback rather than an existing rare bucket.
+- Hardened integer/dtype/job/sample parameter validation and fixed NumPy-integer handling for bin counts and positional overrides.
+- Restored the original balanced/thorough bin candidate grids and balanced ambiguous-move verification so the large-data fast path does not degrade explicit quality modes.
+- Made regression diagnostics report OOF loss and baseline loss in consistent MSE units while preserving scale-free selection loss internally.
+- Rejected empty training datasets early and made zero-row reference correlation deterministic.
+- Removed a second full native input copy in the PyO3 bindings.
+- Added GPU output-size overflow checks and validated buffers/workgroups against the actual created device limits.
+- Replaced GPU size/index casts with checked integer conversions to satisfy clippy and make overflow behavior architecture-independent.
+- Corrected benchmark version/commit metadata and cross-platform memory accounting; marked pre-0.4 result JSONs as historical.
 
 ## 0.4.0-alpha.3 — 2026-12-07
 

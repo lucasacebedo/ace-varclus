@@ -13,7 +13,7 @@ The default `cluster_variables` call is divisive principal-component clustering 
 3. form $Z^\top Z / n$;
 4. symmetrize, clip to $[-1, 1]$, and set the diagonal to one.
 
-The component of a cluster is the leading eigenvector of that correlation submatrix. $\lambda_1$ and $\lambda_2$ are the first two eigenvalues. The split candidate is the cluster with the largest $\lambda_2$. Splitting stops when every remaining $\lambda_2$ is at or below `max_second_eigenvalue` (default 1), when `max_clusters` is reached, or when every cluster is a singleton. The initial bipartition searches 181 quartimax-style angles on $[-\pi/4, \pi/4]$. `fast` and `balanced` use the same vectorized nearest-component reassignment, for at most 4 and 10 passes. Only `exact` may run up to 30 passes, and it keeps a local move only when
+The component of a cluster is the leading eigenvector of that correlation submatrix. $\lambda_1$ and $\lambda_2$ are the first two eigenvalues. The split candidate is the cluster with the largest $\lambda_2$. Splitting stops when every remaining $\lambda_2$ is at or below `max_second_eigenvalue` (default 1), when `max_clusters` is reached, or when every cluster is a singleton. The initial bipartition searches 181 quartimax-style angles on $[-\pi/4, \pi/4]$. `fast` uses vectorized nearest-component reassignment for at most 4 passes. `balanced` uses that reassignment for at most 10 passes and then keeps a bounded ambiguous move only when $J$ improves by more than $10^{-10}$. `exact` may run up to 30 passes, and it keeps a local move only when
 
 ```math
 J=\lambda_1(L)+\lambda_1(R)
@@ -79,7 +79,7 @@ Partitions match exactly. $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and 
 | `two_latent_groups` | Partition `[[0, 1, 2], [3, 4, 5]]` under `fast`, `balanced`, and `exact`. Cluster 0 has $\lambda_1\approx 2.976$. The centroid quantity $1^\top R 1/m$ on that cluster is about $0.343$, so the reported eigenvalue is not a centroid variance. Multiplying the columns by $(1, 10, 0.01, 100, 0.2, 50)$ leaves the partition and the diagnostics unchanged. |
 | `three_groups_max_clusters` | `max_clusters=2` stops at `[[0, 1, 4, 5], [2, 3]]` while one cluster still has $\lambda_2>1$ and `variance_proportion`<0.75. |
 | `proportion_does_not_split` | One cluster of six variables remains. Its $\lambda_2$ is about $0.910$, at or below the default threshold of 1, and its `variance_proportion` is about $0.416$, below $0.75$. The low proportion does not cause a split. |
-| `local_search_quality` | On this matrix, `fast` and `balanced` return `[[0, 1, 4, 6], [2, 3, 5, 7]]`. `exact` returns `[[0, 1, 4, 5, 6], [2, 3, 7]]`. |
+| `local_search_quality` | On this matrix, `fast` returns `[[0, 1, 4, 6], [2, 3, 5, 7]]`. `balanced` and `exact` return `[[0, 1, 4, 5, 6], [2, 3, 7]]`. |
 | `singleton` | Eigenvalues $(1, 0)$ and `variance_proportion` 1. |
 | `empty` | Zero columns produce an empty partition. |
 

@@ -10,7 +10,7 @@ Current package version:
 
 ```python
 import varclus_ace
-print(varclus_ace.__version__)  # 0.4.0a1
+print(varclus_ace.__version__)  # 0.4.0a4
 ```
 
 # `VarClusACE`
@@ -42,6 +42,7 @@ VarClusACE(
     min_category_count=2,
     rare_category_fraction=0.005,
     tuning_sample_size=50_000,
+    clustering_sample_size="auto",
     positive_label=None,
     woe_clip=8.0,
     n_jobs=None,
@@ -55,7 +56,7 @@ VarClusACE(
 
 | Parameter | Type | Default | Meaning |
 |---|---|---:|---|
-| `encoding` | string | `"auto"` | Preprocessor mode. Accepted values: `auto`, `woe`, `target`, `target_mean`, `multiclass_woe`, `unsupervised`. Valid combinations depend on target type. |
+| `encoding` | string | `"auto"` | Preprocessor mode. Binary supports `woe`/`target`; multiclass supports `multiclass_woe`; regression supports `target`/`target_mean`; target-free supports `unsupervised`. |
 | `max_bins` | integer or `"auto"` | `"auto"` | Maximum/candidate numerical quantile bins. Explicit values must be at least two. |
 | `smoothing` | positive float or `"auto"` | `"auto"` | Regularization strength. Automatic mode selects by out-of-fold loss. |
 | `cv` | integer | `5` | Internal cross-fitting folds before reduction for class/sample constraints. Must be at least two. |
@@ -65,7 +66,7 @@ VarClusACE(
 | `representatives_per_cluster` | positive integer or `"auto"` | `"auto"` | Explicit fixed count, or adaptive one/two policy. |
 | `supervised_weight` | float in `[0,1]` or `"auto"` | `"auto"` | Weight on predictive score in final representative ranking. |
 | `quality` | string | `"auto"` | Clustering refinement: auto resolves to fast for large fits; explicit `fast`, `balanced`, and `exact` are available. |
-| `backend` | string | `"auto"` | Correlation engine: `auto`, `python`, `rust`, or strict `gpu`. Covariance ignores native kernels and uses Python. |
+| `backend` | string | `"auto"` | Correlation engine: `auto`, `python`, `rust`, or `gpu`. GPU preference falls back to CPU if unavailable or if execution fails. Covariance ignores native kernels and uses Python. |
 | `component` | string | `"principal"` | `principal` uses the leading eigenvector. `centroid` uses the normalized vector of ones and cannot be combined with a numeric `max_second_eigenvalue`. |
 | `matrix` | string | `"correlation"` | `correlation` standardizes. `covariance` centers only and divides the Gram product by $n$. |
 | `proportion` | positive float or `None` | `None` | Explained-variance floor. `None` leaves it off, except the centroid default. A value above 1 is a percentage. |
@@ -78,10 +79,11 @@ VarClusACE(
 | `max_categories` | integer | `256` | Maximum categorical bins including potential rare bucket. Must be at least two. |
 | `min_category_count` | integer | `2` | Absolute minimum count before rare pooling. |
 | `rare_category_fraction` | float in `[0,1)` | `0.005` | Relative minimum count before rare pooling. |
-| `tuning_sample_size` | integer | `50000` | Maximum finite sample used to estimate numerical quantile edges. |\n| `clustering_sample_size` | integer, `"auto"`, or `None` | `"auto"` | Rows used for structural correlation. Auto bounds large O(n p^2) workloads; `None` forces all rows. |
+| `tuning_sample_size` | integer | `50000` | Maximum finite sample used to estimate numerical quantile edges. |
+| `clustering_sample_size` | integer, `"auto"`, or `None` | `"auto"` | Rows used for structural correlation. Auto bounds large O(n p^2) workloads; `None` forces all rows. |
 | `positive_label` | any hashable label or `None` | `None` | Explicit event class for binary targets. |
 | `woe_clip` | positive float | `8.0` | Symmetric cap on WOE values. |
-| `n_jobs` | integer or `None` | `None` | Joblib per-feature parallelism. `-1` requests all available CPUs. |
+| `n_jobs` | integer or `None` | `None` | Adaptive per-feature parallelism; large fits use all workers. Use `1` to force a single worker or `-1` to force all workers. |
 | `random_state` | integer or `None` | `42` | Seed for folds and quantile subsampling. |
 
 ## `VarClusACE` methods
@@ -207,7 +209,7 @@ Parameters shared with `VarClusACE` have the same meaning.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---:|---|
-| `output_dtype` | NumPy dtype or dtype string | `"float32"` | Dense returned matrix dtype. Internal calculations still use `float64`. |
+| `output_dtype` | floating NumPy dtype or dtype string | `"float32"` | Dense returned matrix dtype. Integer dtypes are rejected; internal calculations still use `float64`. |
 
 ## `MixedDataEncoder` methods
 
@@ -270,10 +272,12 @@ Returns one row per original feature.
 
 ## Target
 
-- one-dimensional;
-- length equal to `X` rows;
-- no missing target values;
-- binary, multiclass, or continuous for supervised operation.
+- length must equal `X` rows;
+- one-dimensional targets are used directly;
+- a two-dimensional `(n, 1)` target is normalized to one dimension;
+- continuous multioutput targets are reduced to the first output with a `RuntimeWarning`;
+- missing target values are rejected;
+- binary, multiclass, or continuous targets are supported for supervised operation.
 
 # Exceptions and warnings
 
@@ -316,5 +320,10 @@ gpu_info()
 
 - `auto`: NumPy only when the extension is missing; otherwise Rust CPU, with conditional GPU dispatch for large correlation workloads.
 - `python`: force the NumPy reference correlation.
-- `rust`: force native float64 CPU correlation.
-- `gpu`: require a usable hardware GPU adapter and execute the float32 wgpu kernel; no silent CPU fallback.
+- `rust`: prefer native float64 CPU correlation; if the native kernel fails, fall back once to NumPy.
+- `gpu`: prefer the float32 wgpu kernel; if GPU discovery or execution fails, fall back to Rust CPU and then NumPy CPU.
+
+
+### `timings_`
+
+Per-stage wall-clock timings populated after `fit` or `fit_transform`, including preprocessing, input profiling, group collapse, screening, clustering, selection/diagnostics, output slicing, and total fit time.

@@ -177,7 +177,7 @@ J(L,R)=\lambda_1(R_L)+\lambda_1(R_R).
 ```
 
 - `fast` uses iterative nearest-component reassignment for at most 4 rounds;
-- `balanced` uses the same reassignment for at most 10 rounds and does not evaluate local moves;
+- `balanced` uses the same reassignment for at most 10 rounds and then evaluates a bounded set of ambiguous local moves;
 - `exact` evaluates every feature eligible to move without emptying its current cluster, for at most 30 rounds.
 
 A move is accepted when it improves $J$ by more than $10^{-10}$. Centroid mode uses the normalized vector of ones in place of $v_L$ and $v_R$, and the same acceptance rule. The outer refinement stops when assignments no longer change.
