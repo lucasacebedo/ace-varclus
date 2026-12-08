@@ -40,10 +40,9 @@ fn correlation_cpu<'py>(
     let owned = x.as_array().to_owned();
     let data = owned
         .as_slice()
-        .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?
-        .to_vec();
+        .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?;
 
-    let result = py.detach(|| cpu::correlation(&data, rows, cols));
+    let result = py.detach(|| cpu::correlation(data, rows, cols));
     let array = numpy::ndarray::Array2::from_shape_vec((cols, cols), result)
         .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
     Ok(array.into_pyarray(py))
@@ -94,11 +93,10 @@ fn correlation_gpu<'py>(
     let owned = x.as_array().to_owned();
     let data = owned
         .as_slice()
-        .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?
-        .to_vec();
+        .ok_or_else(|| PyValueError::new_err("X could not be made contiguous."))?;
 
     let result = py
-        .detach(|| gpu::correlation(&data, rows, cols))
+        .detach(|| gpu::correlation(data, rows, cols))
         .map_err(PyRuntimeError::new_err)?;
     let array = numpy::ndarray::Array2::from_shape_vec((cols, cols), result)
         .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;

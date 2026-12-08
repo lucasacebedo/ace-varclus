@@ -131,6 +131,31 @@ def categorical_codes_rust(
     return np.asarray(codes, dtype=np.int32), mapping, len(mapping)
 
 
+def assign_mapped_codes(normalized: pd.Series, mapping: dict[str, int]) -> np.ndarray:
+    """Assign row codes for a mapping that the caller already ranked.
+
+    Rust only walks the rows. The Python path keeps the same rare-bucket
+    fallback when a value is absent from the mapping.
+    """
+    rare_code = mapping.get(_RARE, -1)
+    if _USE_RUST_CATEGORICAL and _native is not None:
+        try:
+            array = np.ascontiguousarray(
+                normalized.to_numpy(dtype=object, copy=False),
+                dtype=object,
+            )
+            codes = _native.assign_categorical_codes(array, list(mapping), _RARE)
+            return np.asarray(codes, dtype=np.int32)
+        except Exception:
+            pass
+    mapped = normalized.map(mapping)
+    if rare_code < 0 and mapped.isna().any():
+        mapping[_RARE] = len(mapping)
+        rare_code = mapping[_RARE]
+        mapped = normalized.map(mapping)
+    return mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
+
+
 def categorical_codes(
     series: pd.Series,
     *,

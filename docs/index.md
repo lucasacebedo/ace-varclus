@@ -20,10 +20,11 @@ The no-argument constructor automatically resolves data types, missing-value tre
 |---|---|
 | [Getting started](GETTING_STARTED.md) | Installation, first pipeline, classification, regression, multiclass, and target-free use. |
 | [Architecture](ARCHITECTURE.md) | Modules, execution lifecycle, data spaces, and fit/transform contracts. |
-| [Implementation status](IMPLEMENTATION_STATUS.md) | What exists in `0.3.0a1`, what is experimental, and what remains roadmap. |
+| [Implementation status](IMPLEMENTATION_STATUS.md) | What exists in `0.4.0a1`, what is experimental, and what remains roadmap. |
 | [Mathematical specification](MATHEMATICAL_SPECIFICATION.md) | Complete notation and formulas implemented by the current reference engine. |
 | [Mixed-data preprocessing](PREPROCESSING.md) | Type inference, binning, WOE, target means, missing values, rare levels, and cross-fitting. |
 | [Variable clustering](VARIABLE_CLUSTERING.md) | Correlation matrix, eigensystems, quartimax split, reassignment, local search, and diagnostics. |
+| [Clustering options](CLUSTERING_OPTIONS.md) | Frozen default path, plus optional centroid, covariance, proportion, and scoring. |
 | [Automatic defaults](AUTO_DEFAULTS.md) | Exact thresholds and adaptive policies used by `VarClusACE()`. |
 | [API reference](API_REFERENCE.md) | Constructors, parameters, methods, learned attributes, shapes, and exceptions. |
 | [Diagnostics](DIAGNOSTICS.md) | Interpretation of every public diagnostic table and fitted attribute. |

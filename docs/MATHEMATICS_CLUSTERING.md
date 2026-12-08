@@ -92,6 +92,8 @@ The correlation-like matrix is
 R=\frac1n Z^\top Z.
 ```
 
+The divisor is the number of rows, $n$, not $n-1$. `_safe_correlation` and the Python reference path used by `cluster_variables` both use this formula. See [Clustering options](CLUSTERING_OPTIONS.md).
+
 The implementation then symmetrizes, clips entries to $[-1,1]$, and sets the diagonal exactly to one:
 
 ```math
@@ -112,7 +114,7 @@ At each hierarchy step, the candidate cluster with the largest $\lambda_2(C)$ is
 \max_C\lambda_2(C)\le\tau,
 ```
 
-where $\tau=1$ by default, or when `max_clusters` is reached.
+where $\tau=1$ by default, or when `max_clusters` is reached. On this default path $\lambda_1/|C|$ is stored as `variance_proportion` and is not part of the stop. Centroid components, covariance input, a `PROPORTION` threshold, and observation scores are separate options in section 19. They are not used when those arguments are left at their defaults.
 
 ## 16. Two-axis rotation and initial split
 
@@ -174,17 +176,19 @@ The local objective is
 J(L,R)=\lambda_1(R_L)+\lambda_1(R_R).
 ```
 
-- `fast` uses iterative nearest-component reassignment only;
-- `balanced` additionally evaluates the most ambiguous
+- `fast` uses iterative nearest-component reassignment for at most 4 rounds and does not evaluate $J$;
+- `balanced` uses the same reassignment for at most 10 rounds and then evaluates the most ambiguous
 
 ```math
 A=\max\left(8,\lfloor2\sqrt{|L|+|R|}\rfloor\right)
 ```
 
 features, ordered by $|s_L(j)-s_R(j)|$;
-- `exact` evaluates every feature eligible to move without emptying its current cluster.
+- `exact` evaluates every feature eligible to move without emptying its current cluster, for at most 30 rounds.
 
-A move is accepted when it improves $J$ by more than $10^{-10}$. The outer refinement stops when assignments no longer change or after 30 iterations.
+A move is accepted when the reference value of $J$ improves by more than $10^{-10}$. Centroid mode uses the normalized vector of ones in place of $v_L$ and $v_R$, and the same acceptance rule. The outer refinement stops when assignments no longer change.
+
+For the principal component, a trial move does not decompose the candidate blocks. The donor eigenvalue is replaced by the rank-one value $\lambda_1-(\lambda_1-\lambda_2)v_i^2$, and the receiver eigenvalue is the largest root of the secular equation of the new border against the spike $\lambda_2 I+(\lambda_1-\lambda_2)v v^\top$. Both numbers upper-bound the true leading eigenvalues. `eigh` runs only when that upper bound on $J$ clears the current value by more than $10^{-10}$, and the move is kept only when the recomputed reference $J$ does too. Centroid trials evaluate the exact quadratic form.
 
 ## 18. Cluster diagnostics
 
@@ -226,8 +230,54 @@ The reported component loading is
 \ell_j=v_{k,j}\sqrt{\lambda_1(C_k)}.
 ```
 
-Cluster variance proportion is
+Cluster variance proportion on the default path is
 
 ```math
 P_k=\frac{\lambda_1(C_k)}{|C_k|}.
 ```
+
+## 19. Optional component, matrix, proportion, and scores
+
+These options do not run unless requested. The default call stays section 15.
+
+The centroid component of cluster $C$ with $m=|C|$ is the normalized vector of ones,
+
+```math
+c=\frac{1}{\sqrt{m}}1.
+```
+
+Its explained variance is $c^\top S_C c=1^\top S_C 1/m$. $S$ is the correlation $R$ or the covariance below. Reassignment and $R^2$ use $c$. The initial bipartition still uses the leading two eigenvectors of section 16. The local objective replaces each $\lambda_1$ with the explained variance of $c$.
+
+The covariance matrix does not scale columns:
+
+```math
+S=\frac1n(X-\bar X)^\top(X-\bar X),
+```
+
+then symmetrized. It is not clipped, and its diagonal is not replaced by one. The divisor is the same $n$ as the correlation, not $n-1$.
+
+Explained proportion for a stopping decision, and for `variance_proportion` outside the default principal-correlation path, is
+
+```math
+P(C)=\frac{v_C^\top S_C v_C}{\mathrm{tr}(S_C)},
+```
+
+where $v_C$ is the leading eigenvector or the centroid vector. For principal correlation this fraction is $\lambda_1/m$.
+
+Let $\tau$ be `max_second_eigenvalue` and $\pi$ be `proportion`. A value $\pi>1$ is divided by 100. While fewer than `max_clusters` clusters exist, the reference splits as follows:
+
+- if $\tau$ is active, split the cluster with the largest $\lambda_2$ among those with $\lambda_2>\tau$;
+- otherwise, if $\pi$ is active, split the cluster with the smallest $P(C)$ among those with $P(C)<\pi$;
+- otherwise stop.
+
+Centroid mode does not take $\tau$. Its default $\pi$ is 0.75, or 1 when `max_clusters` is set. Principal correlation with neither control passed uses $\tau=1$. Principal covariance uses the mean diagonal of $S$ as $\tau$. Passing `max_clusters` without $\tau$ does not change that historical $\tau$.
+
+Own and nearest $R^2$ are squared correlations with the fitted component. For a variable with variance $S_{jj}$ and a component vector $v$ supported on member set $M$,
+
+```math
+R^2=\frac{(S_{jM}v)^2}{S_{jj}\,v^\top S_M v}.
+```
+
+On a correlation matrix $S_{jj}=1$, which is the formula in section 18.
+
+Observation scores multiply the centered matrix, after dividing by the training population scales when the matrix is a correlation, by the coefficient matrix. Column $k$ is zero outside cluster $k$. Inside the cluster it holds $v$, the eigenvector or $c$. `transform` is unchanged.

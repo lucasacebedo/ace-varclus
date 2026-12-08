@@ -11,9 +11,9 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.utils.multiclass import type_of_target
 from sklearn.utils.validation import check_is_fitted
 
-from ._native_kernels import categorical_codes as _categorical_codes
+from ._native_kernels import _categorical_mapping, assign_mapped_codes
 from ._native_kernels import numeric_codes as _numeric_codes
-from ._preprocessing_types import _MISSING, _RARE, _FeatureState
+from ._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX, _FeatureState
 
 
 class _CommonMixin:
@@ -50,10 +50,16 @@ class _CommonMixin:
                 raise ValueError(f'encoding={self.encoding!r} requires y.')
             return {'mode': 'unsupervised', 'target_type': 'none', 'values': None}
         values = np.asarray(y)
-        if values.ndim != 1 or values.shape[0] != n_samples:
-            raise ValueError('y must be one-dimensional and have the same number of rows as X.')
+        if values.ndim not in {1, 2} or values.shape[0] != n_samples:
+            raise ValueError(
+                'y must be one- or two-dimensional and have the same number of rows as X.'
+            )
+        if values.ndim == 2 and values.shape[1] == 0:
+            raise ValueError('y must contain at least one target column.')
         if pd.isna(values).any():
             raise ValueError('Missing target values are not supported; filter or impute y first.')
+        if values.ndim == 2 and values.shape[1] == 1:
+            values = values[:, 0]
         target_type = type_of_target(values)
         requested = self.encoding
         if target_type == 'binary':
@@ -69,8 +75,10 @@ class _CommonMixin:
         if target_type == 'multiclass':
             classes, encoded = np.unique(values, return_inverse=True)
             mode = 'multiclass_woe' if requested == 'auto' else requested
-            if mode not in {'multiclass_woe', 'target'}:
-                raise ValueError("Multiclass y supports encoding='auto', 'multiclass_woe', or 'target'.")
+            if mode != 'multiclass_woe':
+                raise ValueError(
+                    "Multiclass y supports encoding='auto' or 'multiclass_woe'."
+                )
             return {'mode': mode, 'target_type': 'multiclass', 'values': encoded.astype(np.int32), 'classes': classes}
         if target_type in {'continuous', 'continuous-multioutput'}:
             if target_type == 'continuous-multioutput':
@@ -149,15 +157,15 @@ class _CommonMixin:
         return unique <= threshold and unique / n_samples <= 0.02
 
     @staticmethod
-    def _resolve_feature_overrides(values: list[str | int] | None, columns: pd.Index) -> set[str]:
+    def _resolve_feature_overrides(values: list[str | int] | None, columns: pd.Index) -> set[Any]:
         if not values:
             return set()
-        resolved: set[str] = set()
+        resolved: set[Any] = set()
         for value in values:
-            if isinstance(value, int):
-                resolved.add(str(columns[value]))
+            if isinstance(value, (int, np.integer)):
+                resolved.add(columns[int(value)])
             else:
-                resolved.add(str(value))
+                resolved.add(value)
         return resolved
 
     def _numeric_values(self, series: pd.Series, kind: str) -> np.ndarray:
@@ -175,15 +183,15 @@ class _CommonMixin:
             return [1]
         if float(np.min(finite)) == float(np.max(finite)):
             return [1]
-        if isinstance(self.max_bins, int):
+        if isinstance(self.max_bins, (int, np.integer)):
             return [max(2, int(self.max_bins))]
         heuristic = max(4, min(20, int(round(np.log2(max(finite.size, 2))))))
         if self.optimization_ == 'fast':
             return [heuristic]
         if self.optimization_ == 'balanced':
-            candidates = [6, 12, 20]
+            candidates = [4, 8, 12, 20]
         else:
-            candidates = [4, 8, 12, 20, 32]
+            candidates = [3, 4, 6, 8, 12, 16, 20, 32]
         candidates.append(heuristic)
         return sorted({max(2, value) for value in candidates})
 
@@ -195,13 +203,24 @@ class _CommonMixin:
             random_state=self.random_state,
         )
 
+    @staticmethod
+    def _normalize_categorical(series: pd.Series) -> pd.Series:
+        values = series.astype('string')
+        # Prefix every observed literal so user values can never collide with
+        # the internal missing/rare sentinels.
+        return (_VALUE_PREFIX + values).fillna(_MISSING)
+
     def _make_categorical_codes(self, series: pd.Series) -> tuple[np.ndarray, dict[str, int], int]:
-        return _categorical_codes(
-            series,
+        normalized = self._normalize_categorical(series)
+        mapping = _categorical_mapping(
+            normalized,
             min_category_count=self.min_category_count,
             rare_category_fraction=self.rare_category_fraction,
             max_categories=self.max_categories,
+            n_rows=len(series),
         )
+        codes = assign_mapped_codes(normalized, mapping)
+        return (codes, mapping, len(mapping))
 
     def _transform_feature(self, series: pd.Series, state: _FeatureState) -> np.ndarray:
         if state.mode == 'robust':
@@ -225,9 +244,18 @@ class _CommonMixin:
                     codes[missing] = state.missing_bin_index
         else:
             mapping = state.category_to_bin or {}
-            normalized = series.astype('string').fillna(_MISSING)
+            # New fitted states prefix observed literals to avoid sentinel
+            # collisions. Detect older alpha states and preserve compatibility.
+            prefixed = bool(getattr(state, "category_values_prefixed", False))
+            normalized = (
+                self._normalize_categorical(series)
+                if prefixed
+                else series.astype('string').fillna(_MISSING)
+            )
             rare_code = mapping.get(_RARE, -1)
             mapped = normalized.map(mapping)
+            if _MISSING not in mapping:
+                mapped = mapped.mask(normalized.eq(_MISSING), -1)
             codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
         encoding = np.asarray(state.full_encoding, dtype=np.float64)
         unknown = np.asarray(state.unknown_encoding, dtype=np.float64)
@@ -285,17 +313,32 @@ class _CommonMixin:
     def _validate_params(self) -> None:
         if self.encoding not in {'auto', 'woe', 'target', 'target_mean', 'multiclass_woe', 'unsupervised'}:
             raise ValueError('Unsupported encoding mode.')
-        if not (isinstance(self.max_bins, int) or self.max_bins == 'auto'):
+        if not (isinstance(self.max_bins, (int, np.integer)) or self.max_bins == 'auto'):
             raise ValueError("max_bins must be an integer or 'auto'.")
-        if isinstance(self.max_bins, int) and self.max_bins < 2:
+        if isinstance(self.max_bins, (int, np.integer)) and self.max_bins < 2:
             raise ValueError('max_bins must be at least 2.')
-        if self.max_categories < 2:
-            raise ValueError('max_categories must be at least 2.')
-        if self.min_category_count < 1:
-            raise ValueError('min_category_count must be positive.')
+        if not isinstance(self.max_categories, (int, np.integer)) or self.max_categories < 2:
+            raise ValueError('max_categories must be an integer of at least 2.')
+        if not isinstance(self.min_category_count, (int, np.integer)) or self.min_category_count < 1:
+            raise ValueError('min_category_count must be a positive integer.')
         if not 0 <= self.rare_category_fraction < 1:
             raise ValueError('rare_category_fraction must be in [0, 1).')
-        if self.cv < 2:
-            raise ValueError('cv must be at least 2.')
+        if not isinstance(self.cv, (int, np.integer)) or self.cv < 2:
+            raise ValueError('cv must be an integer of at least 2.')
+        if (
+            not isinstance(self.tuning_sample_size, (int, np.integer))
+            or self.tuning_sample_size < 2
+        ):
+            raise ValueError('tuning_sample_size must be an integer of at least 2.')
+        if self.n_jobs is not None and (
+            not isinstance(self.n_jobs, (int, np.integer)) or self.n_jobs == 0
+        ):
+            raise ValueError('n_jobs must be a non-zero integer or None.')
+        try:
+            output_dtype = np.dtype(self.output_dtype)
+        except (TypeError, ValueError) as error:
+            raise ValueError('output_dtype must be a valid floating NumPy dtype.') from error
+        if not np.issubdtype(output_dtype, np.floating):
+            raise ValueError('output_dtype must be a floating NumPy dtype.')
         if self.woe_clip <= 0:
             raise ValueError('woe_clip must be positive.')

@@ -1,0 +1,172 @@
+{
+  "schema": "varclus-ace.rank-one-move.paired.v1",
+  "claim": "Paired timings only. Not a universal speedup and not a 100x result.",
+  "change": "Trial moves in balanced and exact replace the candidate eigh with a rank-one upper bound on the dominant eigenvalue. A move is recomputed with the reference eigh only when that bound clears J by more than 1e-10, and it is kept only when the reference J does too. fast does not evaluate J.",
+  "numeric_result": "Partitions matched the parent on every measured case and on the frozen fixtures. The largest median wall-time ratio in this file is under 3.",
+  "baseline_commit": "1161ba764e702c2cc2d3b2ac873251325df2214c",
+  "baseline_branch": "cursor/quitar-eigh-repetido-4736",
+  "machine": {
+    "python": "3.12.3",
+    "numpy": "2.5.5",
+    "platform": "Linux-6.12.115+-x86_64-with-glibc2.39",
+    "native_extension": false,
+    "backend": "python",
+    "threads": 1,
+    "thread_variables": [
+      "OMP_NUM_THREADS",
+      "OPENBLAS_NUM_THREADS",
+      "MKL_NUM_THREADS",
+      "NUMEXPR_NUM_THREADS"
+    ]
+  },
+  "protocol": {
+    "warmup_discarded": 1,
+    "repeats": 3,
+    "exact": {
+      "rows": 400,
+      "seed": 11,
+      "quality": "exact",
+      "distribution": "standard normal",
+      "stop": "default second eigenvalue 1"
+    },
+    "exact_one_split": {
+      "rows": 300,
+      "cols": 150,
+      "seed": 2,
+      "quality": "exact",
+      "max_second_eigenvalue": 0.0,
+      "max_clusters": 2
+    },
+    "exact_block": {
+      "rows": 200,
+      "groups": 8,
+      "width_per_group": 6,
+      "noise": 0.05,
+      "seed": 5,
+      "quality": "exact",
+      "max_second_eigenvalue": 0.0,
+      "max_clusters": 8
+    }
+  },
+  "exact_seconds": {
+    "40": {
+      "before": [
+        0.039058835999981056,
+        0.0385301310000159,
+        0.03842289399995025
+      ],
+      "after": [
+        0.02735869699995419,
+        0.027230685000063204,
+        0.027108032999990428
+      ],
+      "median_before": 0.0385301310000159,
+      "median_after": 0.027230685000063204,
+      "eigh_calls_before": 745,
+      "eigh_calls_after": 212,
+      "partition_equal": true
+    },
+    "80": {
+      "before": [
+        0.14538741299998037,
+        0.14449159699995562,
+        0.14663189399993826
+      ],
+      "after": [
+        0.0801510880000933,
+        0.07995972700007314,
+        0.08023289699997349
+      ],
+      "median_before": 0.14538741299998037,
+      "median_after": 0.0801510880000933,
+      "eigh_calls_before": 1654,
+      "eigh_calls_after": 417,
+      "partition_equal": true
+    },
+    "120": {
+      "before": [
+        0.6354388800000379,
+        0.6399686370000381,
+        0.6325103959999296
+      ],
+      "after": [
+        0.2978715279999733,
+        0.296220438999967,
+        0.31067987000005814
+      ],
+      "median_before": 0.6354388800000379,
+      "median_after": 0.2978715279999733,
+      "eigh_calls_before": 4236,
+      "eigh_calls_after": 1217,
+      "partition_equal": true
+    },
+    "160": {
+      "before": [
+        1.128485914999942,
+        1.0989892799999552,
+        1.1071068090000153
+      ],
+      "after": [
+        0.46335142399993856,
+        0.4715166160000308,
+        0.5121808410000313
+      ],
+      "median_before": 1.1071068090000153,
+      "median_after": 0.4715166160000308,
+      "eigh_calls_before": 5348,
+      "eigh_calls_after": 1389,
+      "partition_equal": true
+    },
+    "200": {
+      "before": [
+        2.547962890000008,
+        2.5537911939999276,
+        2.5745903509999835
+      ],
+      "after": [
+        0.9361971249999215,
+        0.9430626629999779,
+        0.9401207959999738
+      ],
+      "median_before": 2.5537911939999276,
+      "median_after": 0.9401207959999738,
+      "eigh_calls_before": 8290,
+      "eigh_calls_after": 2072,
+      "partition_equal": true
+    }
+  },
+  "exact_one_split_300x150_seconds": {
+    "before": [
+      0.8433474580000393,
+      0.8419482809999863,
+      0.8490400089999639
+    ],
+    "after": [
+      0.35054670499994245,
+      0.3567365860000109,
+      0.34919839799999863
+    ],
+    "median_before": 0.8433474580000393,
+    "median_after": 0.35054670499994245,
+    "eigh_calls_before": 2140,
+    "eigh_calls_after": 792,
+    "partition_equal": true
+  },
+  "exact_block_200x48_seconds": {
+    "before": [
+      0.020929732000013246,
+      0.020965589000070395,
+      0.020646746000011262
+    ],
+    "after": [
+      0.010351516000014271,
+      0.01028454699996928,
+      0.010255196999992222
+    ],
+    "median_before": 0.020929732000013246,
+    "median_after": 0.01028454699996928,
+    "eigh_calls_before": 315,
+    "eigh_calls_after": 15,
+    "partition_equal": true
+  }
+}

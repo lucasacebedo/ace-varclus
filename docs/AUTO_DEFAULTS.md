@@ -1,6 +1,6 @@
 # Automatic defaults
 
-The design principle of `0.3` is that the no-argument constructor should be the preferred path:
+The design principle of `0.4.0a4` is that the no-argument constructor should be the preferred path:
 
 ```python
 selector = VarClusACE()
@@ -21,7 +21,7 @@ Automatic behavior is conservative. It removes only clearly unusable variables o
 | Rare categories | Absolute/relative pooling with a 256-category default cap. |
 | Screening | All-missing, constant, and categorical identifier-like variables. |
 | Clustering quality | `fast` for 25k+ rows or >128 active variables; otherwise `balanced`. |
-| Split threshold | Second eigenvalue threshold of 1.0. |
+| Split threshold | Second eigenvalue threshold of 1.0. `component` stays `principal`, `matrix` stays `correlation`, and `proportion` stays unset. |
 | Predictive weight | Zero without safe supervision; otherwise 0.35 to 0.65 from signal strength. |
 | Representatives | One, or two for materially multidimensional clusters. |
 | Output | Selected encoded columns. |
@@ -39,12 +39,12 @@ work = n_rows * n_original_features
 The default resolves to:
 
 ```text
-work > 50,000,000  -> fast
-work >  5,000,000  -> balanced
-otherwise          -> thorough
+n_rows >= 50,000 or work >= 2,000,000 -> fast
+work >= 250,000                        -> balanced
+otherwise                              -> thorough
 ```
 
-Strict greater-than comparisons are used.
+The large-data rule deliberately prefers a single robust candidate configuration for interactive experimentation.
 
 ### Consequences
 
@@ -107,8 +107,8 @@ Preprocessing still handles missing, rare levels, and unknown values.
 After screening:
 
 ```text
-active features <= 256 -> balanced
-active features >  256 -> fast
+rows >= 25,000 or active features > 128 -> fast
+otherwise                                -> balanced
 ```
 
 Use `quality="exact"` only for small reference studies. An explicit `quality` overrides the automatic rule.
@@ -175,15 +175,14 @@ when the event label is not the largest sorted value.
 - target-free categorical: rare log-frequency when a rare bucket exists, otherwise add-one unknown frequency;
 - target-free numeric: fitted median/scale and optional missing indicator.
 
-## Why `n_jobs` is not `-1` by default
+## Automatic parallelism
 
-A library-level default of `-1` can oversubscribe CPUs when the transformer is inside an outer parallel cross-validation or hyperparameter search. `None` follows Joblib's active backend and is safer compositionally. For a single standalone fit:
+`n_jobs=None` is adaptive. Large standalone fits resolve internally to all available workers; small fits remain single-threaded to avoid scheduling overhead. When `VarClusACE` is nested inside an outer parallel cross-validation or hyperparameter search, set `n_jobs=1` explicitly if you want to prevent nested parallelism.
 
 ```python
-VarClusACE(n_jobs=-1)
+VarClusACE(n_jobs=1)   # explicit single-worker inner fit
+VarClusACE(n_jobs=-1)  # explicit all-worker fit
 ```
-
-is appropriate.
 
 ## Inspect resolved defaults
 
@@ -197,15 +196,3 @@ selector.feature_status_
 selector.best_params_
 selector.diagnostics_
 ```
-
-
-## Interactive performance defaults (0.4.0a3)
-
-- `optimization="auto"` -> fast at 50k+ rows or 2M+ row-features.
-- `n_jobs=None` -> all CPU workers for large fits, one worker for small fits.
-- `quality="auto"` -> fast at 25k+ rows or >128 active features.
-- Selector `tuning_sample_size` default -> 50,000.
-- `clustering_sample_size="auto"` bounds structural correlation work to a deterministic sample; set `None` to force all rows.
-- `quality="exact"` remains available for exhaustive local-move verification.
-
-The structural sample affects only correlation estimation and variable clustering. Supervised encoding statistics, cross-fitting, and final transforms continue to use all rows.

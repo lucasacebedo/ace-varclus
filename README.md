@@ -133,6 +133,7 @@ selector.feature_diagnostics()
 - [Mathematical specification](docs/MATHEMATICAL_SPECIFICATION.md)
 - [Mixed-data preprocessing](docs/PREPROCESSING.md)
 - [Variable clustering](docs/VARIABLE_CLUSTERING.md)
+- [Clustering options](docs/CLUSTERING_OPTIONS.md)
 - [Automatic defaults](docs/AUTO_DEFAULTS.md)
 - [API reference](docs/API_REFERENCE.md)
 - [Diagnostics](docs/DIAGNOSTICS.md)
@@ -147,6 +148,7 @@ selector.feature_diagnostics()
 
 ## Important boundaries
 
+- the default clustering call uses principal-component correlation and `_safe_correlation` divides by n; centroid, covariance, proportion, and observation scoring are optional;
 - targets must currently be one-dimensional;
 - internal target-encoding folds are not group-aware or time-aware;
 - output is dense;
