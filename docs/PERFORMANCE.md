@@ -2,7 +2,7 @@
 
 ## Scope
 
-Version 0.4.0a3 adds an experiment-first execution planner on top of the Rust/GPU correlation engine, resilient fallback, and partial spectral solver. Preprocessing and local-search control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
+Version 0.4.0a4 stabilizes the experiment-first execution planner on top of the Rust/GPU correlation engine, resilient fallback, and partial spectral solver. Preprocessing and local-search control flow remain primarily Python/NumPy. This document distinguishes measured behavior, analytical complexity, bottlenecks, and roadmap targets.
 
 ## Performance model by stage
 
@@ -339,6 +339,14 @@ sample_rows = clamp(150,000,000 / p^2, 5,000, 25,000)
 
 bounded by the available rows. WOE/target statistics and final transforms still use all rows.
 
-Cluster reassignment now scores every variable with two matrix-vector products. Fast mode is capped at four rounds, balanced at ten, and only explicit exact mode performs move-by-move objective verification. Multiclass group collapse diagonalizes q×q covariance instead of SVD on n×q data.
+Cluster reassignment scores every variable with two matrix-vector products. Fast mode is capped at four rounds and performs vectorized reassignment only. Balanced mode is capped at ten rounds and retains move-by-move objective verification for a bounded ambiguous subset. Exact mode verifies all legal moves. Multiclass group collapse diagonalizes q×q covariance instead of SVD on n×q data.
 
 These changes target interactive end-to-end latency. They are not a universal 100× claim; quote speedups only from the benchmark on the target hardware.
+
+
+## 0.4.0a4 stabilization
+
+The debug pass removes two hidden fit-time allocations: `MixedDataEncoder.fit()` no longer materializes a transformed training matrix that is discarded, and `VarClusACE.fit()` no longer slices/copies the selected training output when the caller did not request it. Accelerated correlation outputs are now shape- and finiteness-validated before acceptance, and a failed explicit Rust attempt is not retried before falling back to NumPy.
+
+
+The alpha.4 debug pass also restores the original balanced/thorough numerical candidate grids. The interactive speed policy is therefore isolated to automatic large-data `fast` resolution rather than silently reducing explicit quality modes.

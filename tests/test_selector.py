@@ -99,3 +99,35 @@ def test_selector_reports_stage_timings():
     assert selector.timings_["preprocessing"] >= 0.0
     assert selector.timings_["clustering"] >= 0.0
     assert selector.diagnostics_["timings_seconds"] == selector.timings_
+
+
+def test_selector_fit_does_not_materialize_discarded_selected_output(monkeypatch):
+    X, y = _correlated_mixed_frame(n=300)
+    selector = VarClusACE(
+        output="original",
+        optimization="fast",
+        quality="fast",
+        n_jobs=1,
+    )
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("fit() must not materialize a discarded selected output")
+
+    monkeypatch.setattr(selector, "_select_original", fail_if_called)
+    returned = selector.fit(X, y)
+
+    assert returned is selector
+    assert selector.timings_["output_slice"] >= 0.0
+
+
+def test_invalid_integer_selector_parameters_fail_early():
+    X, y = _correlated_mixed_frame(n=160)
+
+    for kwargs in (
+        {"max_clusters": 1.5},
+        {"representatives_per_cluster": 1.5},
+        {"clustering_sample_size": 2.5},
+    ):
+        selector = VarClusACE(optimization="fast", quality="fast", n_jobs=1, **kwargs)
+        with np.testing.assert_raises(ValueError):
+            selector.fit(X, y)

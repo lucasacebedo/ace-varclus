@@ -208,3 +208,10 @@ selector.cluster_summary().to_csv(out / "cluster_summary.csv", index=False)
 ```
 
 For regulated model development, store these outputs together with package version, source commit, dataset fingerprint, fold seed, and downstream validation results.
+
+
+## Stage timings
+
+After `fit` or `fit_transform`, `selector.timings_` reports wall-clock seconds for preprocessing, input profiling, group collapse, screening, clustering, selection/diagnostics, output slicing, and total fit. The same dictionary is copied into `selector.diagnostics_["timings_seconds"]`.
+
+Use these timings when optimizing a real workload; they identify the actual dominant stage instead of inferring bottlenecks from dataset dimensions alone.
