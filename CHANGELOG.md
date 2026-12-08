@@ -4,7 +4,7 @@
 
 - Described split controls with this library's names. The default remains principal-component correlation with second-eigenvalue threshold 1. The internal controls are `second_eigenvalue_active` and `second_eigenvalue_limit`.
 - Rejected a native correlation whose buffer length does not match its shape, or whose dimensions overflow, before the kernel indexes it.
-- Limited workflow tokens to read access, except the two jobs that comment on a failed pull request.
+- Limited workflow tokens to read access, except the jobs that comment on a failed pull request and the test job that publishes a packaging status.
 - Recorded the eigenpair-reuse baseline by its commit. The benchmark asks `git` for this repository, not whatever directory the process inherited.
 - Cleared the findings reported by the new Ruff check.
 - Left clippy and rustfmt out of the toolchain file. The package build only needs the compiler, and installing those components again collides with binaries that are already present. The Rust CI job still installs clippy once, for the lint step.
@@ -43,6 +43,7 @@
 - Updated documentation rendering to PyMdown Extensions 13.1.2 and MathJax 4.1.3.
 - Added Dependabot coverage for pip, Cargo, and GitHub Actions plus a pinned Rust development toolchain file.
 - Added Python 3.12–3.15 × Linux/macOS/Windows CI coverage, an explicit Rust 1.87 MSRV check, and a Python 3.15 wheel smoke build.
+- Hardened packaging validation: split CI dependency resolution from native packaging, test the actual release wheel on every Python/OS matrix cell, and select explicit manylinux Python interpreters for maturin-action.
 - Added a dated dependency-baseline document and synchronized stale README/documentation statements with current hybrid native runtime behavior.
 - Added Ruff enforcement to Python CI; Rust CI continues to enforce compilation and Clippy warnings, while `cargo fmt` remains the documented local formatting command.
 
