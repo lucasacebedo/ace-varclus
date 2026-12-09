@@ -519,11 +519,13 @@ def test_categorical_transform_lut_matches_string_mapping_with_rare_and_missing(
     )
     encoder = MixedDataEncoder(optimization="fast")
     normalized = encoder._normalize_categorical(series)
+    from varclus_ace._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX
+
     mapping = {
-        "__ACE_VALUE__a": 0,
-        "__ACE_VALUE__b": 1,
-        "__ACE_MISSING__": 2,
-        "__ACE_RARE__": 3,
+        f"{_VALUE_PREFIX}a": 0,
+        f"{_VALUE_PREFIX}b": 1,
+        _MISSING: 2,
+        _RARE: 3,
     }
 
     fast = encoder._categorical_transform_codes(
@@ -531,7 +533,7 @@ def test_categorical_transform_lut_matches_string_mapping_with_rare_and_missing(
         mapping,
         prefixed=True,
     )
-    rare_code = mapping["__ACE_RARE__"]
+    rare_code = mapping[_RARE]
     reference = normalized.map(mapping).fillna(rare_code).to_numpy(
         dtype=np.int32,
         copy=False,
@@ -559,6 +561,8 @@ def test_categorical_transform_lut_preserves_unknown_without_rare_bucket():
         prefixed=True,
     )
 
-    assert codes[0] == mapping["__ACE_VALUE__a"]
+    from varclus_ace._preprocessing_types import _VALUE_PREFIX
+
+    assert codes[0] == mapping[f"{_VALUE_PREFIX}a"]
     assert codes[1] == -1
     assert codes[2] == -1
