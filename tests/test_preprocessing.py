@@ -566,3 +566,43 @@ def test_categorical_transform_lut_preserves_unknown_without_rare_bucket():
     assert codes[0] == mapping[f"{_VALUE_PREFIX}a"]
     assert codes[1] == -1
     assert codes[2] == -1
+
+
+
+def test_sampled_oof_materialization_preserves_fitted_state_and_rows():
+    rng = np.random.default_rng(20261209)
+    n = 4000
+    X = pd.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "z": rng.normal(size=n),
+            "cat": pd.Categorical(rng.choice(["a", "b", "c"], size=n)),
+        }
+    )
+    y = (X["x"].to_numpy() + rng.normal(scale=0.5, size=n) > 0).astype(int)
+    rows = np.sort(rng.choice(n, size=700, replace=False))
+
+    full_encoder = MixedDataEncoder(
+        optimization="fast",
+        n_jobs=1,
+        random_state=17,
+    )
+    full = full_encoder.fit_transform(X, y)
+
+    sampled_encoder = MixedDataEncoder(
+        optimization="fast",
+        n_jobs=1,
+        random_state=17,
+    )
+    sampled = sampled_encoder.fit_transform_rows(X, y, rows)
+
+    np.testing.assert_allclose(sampled, full[rows], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(
+        sampled_encoder.original_feature_quality_,
+        full_encoder.original_feature_quality_,
+        rtol=1e-12,
+        atol=1e-12,
+    )
+    assert sampled_encoder.get_feature_names_out().tolist() == (
+        full_encoder.get_feature_names_out().tolist()
+    )

@@ -279,6 +279,7 @@ class _FitMixin:
                     edges=edges,
                     category_to_bin=None,
                     missing_bin_index=missing_bin_index,
+                    output_rows=output_rows if return_oof else None,
                 )
                 objective += 0.0002 * actual_bins
                 if best is None or objective < best[0]:
@@ -316,11 +317,10 @@ class _FitMixin:
                 edges=None,
                 category_to_bin=mapping,
                 missing_bin_index=None,
+                output_rows=output_rows if return_oof else None,
             )
 
         if return_oof:
-            if output_rows is not None:
-                oof = oof[output_rows]
             return state, oof, profile
         return (
             state,
