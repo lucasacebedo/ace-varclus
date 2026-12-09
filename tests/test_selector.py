@@ -342,3 +342,44 @@ def test_clustering_sample_indices_are_deterministic_and_stratified():
     np.testing.assert_array_equal(a, b)
     assert len(a) == 5000
     assert 450 <= int(y[a].sum()) <= 550
+
+
+
+def test_large_fit_uses_bounded_preprocessing_sample():
+    rng = np.random.default_rng(77)
+    n = 60000
+    X = pd.DataFrame({f"x{i}": rng.normal(size=n) for i in range(20)})
+    y = (X["x0"] + 0.2 * X["x1"] > 0).astype(int).to_numpy()
+
+    selector = VarClusACE(
+        preprocessing_sample_size="auto",
+        clustering_sample_size=5000,
+        optimization="fast",
+        n_jobs=1,
+        random_state=77,
+    )
+    selector.fit(X, y)
+
+    assert selector.n_samples_fit_ == n
+    assert selector.preprocessing_sample_rows_ == 20000
+    assert selector.clustering_sample_rows_ == 5000
+    assert selector.preprocessing_sample_rows_ < selector.n_samples_fit_
+
+
+def test_preprocessing_sample_none_keeps_full_fit_rows():
+    rng = np.random.default_rng(78)
+    n = 12000
+    X = pd.DataFrame({f"x{i}": rng.normal(size=n) for i in range(8)})
+    y = (X["x0"] > 0).astype(int).to_numpy()
+
+    selector = VarClusACE(
+        preprocessing_sample_size=None,
+        clustering_sample_size=3000,
+        optimization="fast",
+        n_jobs=1,
+        random_state=78,
+    )
+    selector.fit(X, y)
+
+    assert selector.preprocessing_sample_rows_ == n
+    assert selector.clustering_sample_rows_ == 3000

@@ -183,6 +183,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         min_category_count: int = 2,
         rare_category_fraction: float = 0.005,
         tuning_sample_size: int = 50_000,
+        preprocessing_sample_size: int | str | None = "auto",
         clustering_sample_size: int | str | None = "auto",
         positive_label: Any | None = None,
         woe_clip: float = 8.0,
@@ -214,6 +215,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.min_category_count = min_category_count
         self.rare_category_fraction = rare_category_fraction
         self.tuning_sample_size = tuning_sample_size
+        self.preprocessing_sample_size = preprocessing_sample_size
         self.clustering_sample_size = clustering_sample_size
         self.positive_label = positive_label
         self.woe_clip = woe_clip
@@ -296,13 +298,39 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         n_rows = int(len(X))
         n_input_features = int(X.shape[1])
         if return_training_output:
+            preprocessing_indices = np.arange(n_rows, dtype=np.int64)
             encoded = self.preprocessor_.fit_transform(X, y)
-            clustering_indices = np.arange(n_rows, dtype=np.int64)
+            clustering_indices = preprocessing_indices
         else:
-            sample_size = self._resolve_clustering_sample_size(n_rows, n_input_features)
-            clustering_indices = self._clustering_sample_indices(y, n_rows, sample_size)
-            encoded = self.preprocessor_.fit_transform_rows(X, y, clustering_indices)
+            clustering_size = self._resolve_clustering_sample_size(
+                n_rows,
+                n_input_features,
+            )
+            preprocessing_size = self._resolve_preprocessing_sample_size(
+                n_rows,
+                clustering_size,
+            )
+            preprocessing_indices = self._clustering_sample_indices(
+                y,
+                n_rows,
+                preprocessing_size,
+            )
+            X_pre = self._take_rows(X, preprocessing_indices)
+            y_pre = None if y is None else np.asarray(y)[preprocessing_indices]
+            encoded_pre = self.preprocessor_.fit_transform(X_pre, y_pre)
+            if clustering_size >= preprocessing_size:
+                clustering_indices = preprocessing_indices
+                encoded = encoded_pre
+            else:
+                local_indices = self._clustering_sample_indices(
+                    y_pre,
+                    preprocessing_size,
+                    clustering_size,
+                )
+                clustering_indices = preprocessing_indices[local_indices]
+                encoded = encoded_pre[local_indices]
         preprocessing_seconds = time.perf_counter() - preprocessing_started
+        self.preprocessing_sample_rows_ = int(len(preprocessing_indices))
         self.n_samples_fit_ = n_rows
         self.n_features_in_ = self.preprocessor_.n_features_in_
         self.feature_names_in_ = self.preprocessor_.feature_names_in_.copy()
@@ -755,6 +783,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "optimization": self.preprocessor_.optimization_,
             "quality": self.quality_,
             "preprocessing_n_jobs": int(self.preprocessor_.n_jobs_),
+            "preprocessing_sample_rows": int(self.preprocessing_sample_rows_),
             "clustering_sample_rows": int(self.clustering_sample_rows_),
             "backend": self.backend_,
             "screening": self.screening,
@@ -782,6 +811,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "encoding_mode": self.preprocessor_.mode_,
             "quality": self.quality_,
             "preprocessing_n_jobs": int(self.preprocessor_.n_jobs_),
+            "preprocessing_sample_rows": int(self.preprocessing_sample_rows_),
+            "preprocessing_sample_fraction": float(
+                self.preprocessing_sample_rows_ / max(self.n_samples_fit_, 1)
+            ),
             "clustering_sample_rows": int(self.clustering_sample_rows_),
             "clustering_sample_fraction": float(
                 self.clustering_sample_rows_ / max(self.n_samples_fit_, 1)
@@ -947,6 +980,30 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         if n_features > 128 or (n_samples is not None and n_samples >= 25_000):
             return "fast"
         return "balanced"
+
+    def _resolve_preprocessing_sample_size(
+        self,
+        n_rows: int,
+        clustering_rows: int,
+    ) -> int:
+        if self.preprocessing_sample_size is None:
+            return n_rows
+        if self.preprocessing_sample_size != "auto":
+            return min(
+                n_rows,
+                max(2, int(self.preprocessing_sample_size)),
+            )
+        if n_rows <= 50_000:
+            return n_rows
+        target = max(20_000, min(50_000, int(clustering_rows) * 4))
+        return min(n_rows, target)
+
+    @staticmethod
+    def _take_rows(X: Any, indices: np.ndarray) -> Any:
+        if isinstance(X, pd.DataFrame):
+            return X.iloc[indices].reset_index(drop=True)
+        array = np.asarray(X)
+        return array[indices]
 
     def _resolve_clustering_sample_size(self, n_rows: int, n_features: int) -> int:
         if self.clustering_sample_size is None:
