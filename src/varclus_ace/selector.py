@@ -39,19 +39,22 @@ class _CollapseProjector:
         self.columns = columns
 
     @classmethod
-    def fit(
+    def fit_transform(
         cls,
         encoded: np.ndarray,
         groups: np.ndarray,
         n_groups: int,
-    ) -> _CollapseProjector:
+    ) -> tuple[_CollapseProjector, np.ndarray]:
+        """Fit collapse state and return the training projection in one pass."""
         columns: list[_CollapseColumn] = []
+        projected: list[np.ndarray] = []
         values = np.asarray(encoded, dtype=np.float64)
         for group_id in range(n_groups):
             indices = np.flatnonzero(groups == group_id)
             block = np.asarray(values[:, indices], dtype=np.float64)
             if block.shape[1] == 1:
                 columns.append(_CollapseColumn(indices=indices, mode="single"))
+                projected.append(block[:, 0])
                 continue
             mean = block.mean(axis=0)
             scale = block.std(axis=0)
@@ -70,6 +73,7 @@ class _CollapseProjector:
                         direction=np.asarray(direction, dtype=np.float64).copy(),
                     )
                 )
+                projected.append(standardized @ direction)
             except np.linalg.LinAlgError:
                 columns.append(
                     _CollapseColumn(
@@ -79,7 +83,24 @@ class _CollapseProjector:
                         scale=np.asarray(scale, dtype=np.float64).copy(),
                     )
                 )
-        return cls(columns)
+                projected.append(standardized.mean(axis=1))
+
+        matrix = (
+            np.column_stack(projected)
+            if projected
+            else np.empty((values.shape[0], 0), dtype=np.float64)
+        )
+        return cls(columns), matrix
+
+    @classmethod
+    def fit(
+        cls,
+        encoded: np.ndarray,
+        groups: np.ndarray,
+        n_groups: int,
+    ) -> _CollapseProjector:
+        projector, _ = cls.fit_transform(encoded, groups, n_groups)
+        return projector
 
     def transform(self, encoded: np.ndarray) -> np.ndarray:
         values = np.asarray(encoded, dtype=np.float64)
@@ -190,8 +211,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         validate_data(self, X, reset=False, skip_check_array=True)
         if self.output == "original":
             return self._select_original(X)
-        encoded = self.preprocessor_.transform(X)
-        return encoded[:, self.selected_encoded_indices_]
+        return self.preprocessor_.transform_feature_indices(
+            X,
+            self.selected_feature_indices_,
+        )
 
     def get_support(self, indices: bool = False) -> np.ndarray:
         check_is_fitted(self, "support_mask_")
@@ -249,11 +272,6 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             random_state=self.random_state,
         )
         encoded = self.preprocessor_.fit_transform(X, y)
-        self.collapse_projector_ = _CollapseProjector.fit(
-            encoded,
-            self.preprocessor_.feature_groups_,
-            self.preprocessor_.n_features_in_,
-        )
         preprocessing_seconds = time.perf_counter() - preprocessing_started
         self.n_samples_fit_ = int(encoded.shape[0])
         self.n_features_in_ = self.preprocessor_.n_features_in_
@@ -264,10 +282,12 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         profiling_seconds = time.perf_counter() - profiling_started
 
         collapse_started = time.perf_counter()
-        representative_matrix = self._collapse_groups(
-            encoded,
-            self.preprocessor_.feature_groups_,
-            self.n_features_in_,
+        self.collapse_projector_, representative_matrix = (
+            _CollapseProjector.fit_transform(
+                encoded,
+                self.preprocessor_.feature_groups_,
+                self.n_features_in_,
+            )
         )
         collapse_seconds = time.perf_counter() - collapse_started
 

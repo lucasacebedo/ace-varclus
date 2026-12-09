@@ -344,3 +344,28 @@ def test_auto_candidate_grids_preserve_balanced_and_thorough_quality_modes():
     thorough = MixedDataEncoder(optimization="thorough")
     thorough.optimization_ = "thorough"
     assert thorough._candidate_bin_counts(values) == [3, 4, 6, 8, 9, 12, 16, 20, 32]
+
+
+def test_selected_feature_transform_matches_full_transform_slice():
+    X, y = _binary_frame(n=320, seed=301)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=301)
+    encoder.fit(X, y)
+    sample = X.head(37)
+    selected = np.asarray([0, 2, 4], dtype=np.int64)
+
+    full = encoder.transform(sample)
+    expected_columns = np.flatnonzero(np.isin(encoder.feature_groups_, selected))
+    expected = full[:, expected_columns]
+    actual = encoder.transform_feature_indices(sample, selected)
+
+    np.testing.assert_allclose(actual, expected, rtol=0.0, atol=0.0)
+
+
+def test_selected_feature_transform_rejects_invalid_indices():
+    X, y = _binary_frame(n=160, seed=302)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1).fit(X, y)
+
+    with pytest.raises(IndexError, match="out-of-range"):
+        encoder.transform_feature_indices(X.head(), [X.shape[1]])
+    with pytest.raises(ValueError, match="duplicates"):
+        encoder.transform_feature_indices(X.head(), [0, 0])

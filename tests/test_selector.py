@@ -205,3 +205,68 @@ def test_supervised_auto_weights_prioritize_prediction_and_complementarity():
     selector.fit(X, y)
     assert selector.supervised_weight_ >= 0.55
     assert selector.best_params_["complementarity_weight"] >= 0.25
+
+
+def test_selector_transform_matches_legacy_full_encoding_slice():
+    X, y = _correlated_mixed_frame(n=640, seed=303)
+    selector = VarClusACE(
+        optimization="fast",
+        quality="fast",
+        n_jobs=1,
+        random_state=303,
+    ).fit(X, y)
+    sample = X.head(43)
+
+    expected = selector.preprocessor_.transform(sample)[
+        :, selector.selected_encoded_indices_
+    ]
+    actual = selector.transform(sample)
+
+    np.testing.assert_allclose(actual, expected, rtol=0.0, atol=0.0)
+
+
+def test_selector_transform_encodes_only_selected_original_features(monkeypatch):
+    X, y = _correlated_mixed_frame(n=700, seed=304)
+    selector = VarClusACE(
+        optimization="fast",
+        quality="fast",
+        n_jobs=1,
+        random_state=304,
+    ).fit(X, y)
+    calls = 0
+    original = selector.preprocessor_._transform_feature
+
+    def counted(series, state):
+        nonlocal calls
+        calls += 1
+        return original(series, state)
+
+    monkeypatch.setattr(selector.preprocessor_, "_transform_feature", counted)
+    selector.transform(X.head(25))
+
+    assert calls == len(selector.selected_feature_indices_)
+    assert calls <= selector.n_features_in_
+
+
+def test_fused_collapse_projection_reuses_exact_training_axis():
+    X, y = _correlated_mixed_frame(n=520, seed=305)
+    selector = VarClusACE(
+        optimization="fast",
+        quality="fast",
+        n_jobs=1,
+        random_state=305,
+    ).fit(X, y)
+    encoded = selector.preprocessor_.transform(X)
+    projected = selector.collapse_projector_.transform(encoded)
+    reference = selector._collapse_groups(
+        encoded,
+        selector.preprocessor_.feature_groups_,
+        selector.n_features_in_,
+    )
+
+    np.testing.assert_allclose(
+        np.abs(projected),
+        np.abs(reference),
+        rtol=1e-10,
+        atol=1e-10,
+    )

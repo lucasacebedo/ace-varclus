@@ -50,24 +50,62 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
         del fit_params
         return self._fit_internal(X, y, return_oof=True)
 
-    def transform(self, X: Any) -> np.ndarray:
-        check_is_fitted(self, 'feature_states_')
-        validate_data(self, X, reset=False, skip_check_array=True)
-        frame = self._to_frame(X, fitting=False)
-        blocks: list[np.ndarray] = []
-        for state in self.feature_states_:
-            block = self._transform_feature(frame[state.name], state)
-            blocks.append(block)
+    @staticmethod
+    def _assemble_blocks(
+        blocks: list[np.ndarray],
+        n_rows: int,
+        dtype: np.dtype,
+    ) -> np.ndarray:
         if not blocks:
-            return np.empty((len(frame), 0), dtype=self.output_dtype_)
+            return np.empty((n_rows, 0), dtype=dtype)
         width = sum(block.shape[1] for block in blocks)
-        output = np.empty((len(frame), width), dtype=self.output_dtype_)
+        output = np.empty((n_rows, width), dtype=dtype)
         offset = 0
         for block in blocks:
             block_width = block.shape[1]
             output[:, offset : offset + block_width] = block
             offset += block_width
         return output
+
+    def transform(self, X: Any) -> np.ndarray:
+        check_is_fitted(self, 'feature_states_')
+        validate_data(self, X, reset=False, skip_check_array=True)
+        frame = self._to_frame(X, fitting=False)
+        blocks = [
+            self._transform_feature(frame[state.name], state)
+            for state in self.feature_states_
+        ]
+        return self._assemble_blocks(blocks, len(frame), self.output_dtype_)
+
+    def transform_feature_indices(
+        self,
+        X: Any,
+        feature_indices: Any,
+    ) -> np.ndarray:
+        """Transform only selected original feature groups.
+
+        The output order is the supplied original-feature order, with all
+        encoded columns for each selected feature kept together. This avoids
+        encoding columns that a downstream selector has already discarded.
+        """
+        check_is_fitted(self, 'feature_states_')
+        validate_data(self, X, reset=False, skip_check_array=True)
+        frame = self._to_frame(X, fitting=False)
+        indices = np.asarray(feature_indices, dtype=np.int64).ravel()
+        if indices.size == 0:
+            return np.empty((len(frame), 0), dtype=self.output_dtype_)
+        if np.any(indices < 0) or np.any(indices >= len(self.feature_states_)):
+            raise IndexError('feature_indices contains an out-of-range feature index.')
+        if np.unique(indices).size != indices.size:
+            raise ValueError('feature_indices must not contain duplicates.')
+        blocks = [
+            self._transform_feature(
+                frame[self.feature_states_[int(index)].name],
+                self.feature_states_[int(index)],
+            )
+            for index in indices
+        ]
+        return self._assemble_blocks(blocks, len(frame), self.output_dtype_)
 
     def get_feature_names_out(self, input_features: Any | None=None) -> np.ndarray:
         del input_features
