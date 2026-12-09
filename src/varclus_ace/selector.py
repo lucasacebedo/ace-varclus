@@ -253,6 +253,18 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         check_is_fitted(self, "cluster_model_")
         return self.cluster_model_.cluster_table.copy()
 
+    def sas_summary(self) -> dict[str, float]:
+        check_is_fitted(self, "cluster_model_")
+        return dict(self.cluster_model_.sas_summary or {})
+
+    def intercluster_correlations(self) -> pd.DataFrame:
+        check_is_fitted(self, "cluster_model_")
+        values = self.cluster_model_.intercluster_correlation
+        if values is None:
+            return pd.DataFrame()
+        labels = [f"Cluster {i + 1}" for i in range(values.shape[0])]
+        return pd.DataFrame(values, index=labels, columns=labels)
+
     def score_observations(self, X: Any) -> np.ndarray:
         """Score rows with the fitted cluster components.
 
@@ -553,6 +565,14 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             ),
             max_second_eigenvalue=model.max_second_eigenvalue,
             proportion=model.proportion,
+            intercluster_correlation=(
+                None
+                if model.intercluster_correlation is None
+                else model.intercluster_correlation.copy()
+            ),
+            sas_summary=(
+                None if model.sas_summary is None else dict(model.sas_summary)
+            ),
         )
 
     def _select_representatives(
@@ -804,6 +824,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "screening_summary": self.screening_summary_.copy(),
             "n_encoded_features": int(len(encoded_names)),
             "n_clusters": int(len(self.cluster_model_.clusters)),
+            "sas_cluster_summary": dict(self.cluster_model_.sas_summary or {}),
             "n_selected_original_features": int(len(self.selected_feature_indices_)),
             "predictive_guardrail_count": int(len(predictive_guardrail)),
             "n_selected_encoded_features": int(len(self.selected_encoded_indices_)),
@@ -977,8 +998,13 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def _resolve_quality(self, n_features: int, n_samples: int | None = None) -> str:
         if self.quality != "auto":
             return self.quality
-        if n_features > 128 or (n_samples is not None and n_samples >= 25_000):
+        # PROC VARCLUS semantics are the default priority. Sampling already
+        # bounds row cost, so keep iterative reassignment for ordinary widths.
+        # Reserve the approximate fast path for genuinely ultra-wide matrices.
+        if n_features > 1024:
             return "fast"
+        if n_features <= 64:
+            return "exact"
         return "balanced"
 
     def _resolve_preprocessing_sample_size(

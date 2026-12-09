@@ -383,3 +383,43 @@ def test_preprocessing_sample_none_keeps_full_fit_rows():
 
     assert selector.preprocessing_sample_rows_ == n
     assert selector.clustering_sample_rows_ == 3000
+
+
+
+def test_sas_style_cluster_diagnostics_are_exposed():
+    rng = np.random.default_rng(20261209)
+    n = 4000
+    latent_a = rng.normal(size=n)
+    latent_b = rng.normal(size=n)
+    X = pd.DataFrame(
+        {
+            "a1": latent_a + rng.normal(scale=0.15, size=n),
+            "a2": latent_a + rng.normal(scale=0.15, size=n),
+            "a3": latent_a + rng.normal(scale=0.20, size=n),
+            "b1": latent_b + rng.normal(scale=0.15, size=n),
+            "b2": latent_b + rng.normal(scale=0.15, size=n),
+            "b3": latent_b + rng.normal(scale=0.20, size=n),
+        }
+    )
+    selector = VarClusACE(
+        encoding="unsupervised",
+        screening="none",
+        random_state=7,
+    )
+    selector.fit(X)
+
+    summary = selector.sas_summary()
+    assert summary["mean_abs_within_cluster_correlation"] > (
+        summary["mean_abs_between_cluster_correlation"]
+    )
+    assert summary["maximum_second_eigenvalue"] <= 1.0 + 1e-8
+    inter = selector.intercluster_correlations()
+    assert inter.shape[0] == len(selector.cluster_model_.clusters)
+    np.testing.assert_allclose(np.diag(inter), 1.0, atol=1e-12)
+
+
+def test_auto_quality_preserves_sas_refinement_for_normal_widths():
+    selector = VarClusACE()
+    assert selector._resolve_quality(40, 1_000_000) == "exact"
+    assert selector._resolve_quality(240, 1_000_000) == "balanced"
+    assert selector._resolve_quality(1500, 10_000) == "fast"

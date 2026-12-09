@@ -36,6 +36,8 @@ class ClusterModel:
     score_coefficients: np.ndarray | None = None
     max_second_eigenvalue: float | None = None
     proportion: float | None = None
+    intercluster_correlation: np.ndarray | None = None
+    sas_summary: dict[str, float] | None = None
 
     def score_observations(self, X: np.ndarray) -> np.ndarray:
         """Score rows with the fitted cluster-component coefficients.
@@ -737,6 +739,101 @@ def cluster_variables(
     return _finish(clusters)
 
 
+def _cluster_separation_diagnostics(
+    clusters: list[list[int]],
+    matrix: np.ndarray,
+    coefficients: np.ndarray,
+    feature_table: pd.DataFrame,
+    cluster_table: pd.DataFrame,
+) -> tuple[np.ndarray, dict[str, float]]:
+    n_clusters = len(clusters)
+    if n_clusters == 0:
+        return np.empty((0, 0), dtype=np.float64), {
+            "total_variation_explained": 0.0,
+            "proportion_variation_explained": 0.0,
+            "minimum_cluster_proportion_explained": 0.0,
+            "maximum_second_eigenvalue": 0.0,
+            "minimum_rs_own": 0.0,
+            "maximum_one_minus_r2_ratio": 0.0,
+            "mean_abs_within_cluster_correlation": 0.0,
+            "mean_abs_between_cluster_correlation": 0.0,
+            "mean_abs_intercluster_component_correlation": 0.0,
+        }
+
+    component_cov = coefficients.T @ matrix @ coefficients
+    component_var = np.clip(np.diag(component_cov), _EPS, None)
+    denom = np.sqrt(component_var[:, None] * component_var[None, :])
+    intercluster = np.divide(
+        component_cov,
+        denom,
+        out=np.zeros_like(component_cov),
+        where=denom > _EPS,
+    )
+    intercluster = np.clip((intercluster + intercluster.T) * 0.5, -1.0, 1.0)
+    np.fill_diagonal(intercluster, 1.0)
+
+    within_values: list[float] = []
+    between_values: list[float] = []
+    cluster_of = np.full(matrix.shape[0], -1, dtype=np.int64)
+    for cluster_id, cluster in enumerate(clusters):
+        cluster_of[np.asarray(cluster, dtype=np.int64)] = cluster_id
+    for i in range(matrix.shape[0]):
+        for j in range(i + 1, matrix.shape[1]):
+            value = abs(float(matrix[i, j]))
+            if cluster_of[i] == cluster_of[j]:
+                within_values.append(value)
+            else:
+                between_values.append(value)
+
+    offdiag = (
+        np.abs(intercluster[np.triu_indices(n_clusters, 1)])
+        if n_clusters > 1
+        else np.empty(0, dtype=np.float64)
+    )
+    explained = (
+        cluster_table["eigenvalue_1"].to_numpy(dtype=np.float64)
+        if "eigenvalue_1" in cluster_table
+        else np.zeros(n_clusters, dtype=np.float64)
+    )
+    trace = float(np.trace(matrix))
+    summary = {
+        "total_variation_explained": float(explained.sum()),
+        "proportion_variation_explained": float(
+            explained.sum() / max(trace, _EPS)
+        ),
+        "minimum_cluster_proportion_explained": float(
+            cluster_table["variance_proportion"].min()
+            if len(cluster_table)
+            else 0.0
+        ),
+        "maximum_second_eigenvalue": float(
+            cluster_table["eigenvalue_2"].max()
+            if len(cluster_table)
+            else 0.0
+        ),
+        "minimum_rs_own": float(
+            feature_table["rs_own"].min()
+            if len(feature_table)
+            else 0.0
+        ),
+        "maximum_one_minus_r2_ratio": float(
+            feature_table["rs_ratio"].max()
+            if len(feature_table)
+            else 0.0
+        ),
+        "mean_abs_within_cluster_correlation": float(
+            np.mean(within_values) if within_values else 0.0
+        ),
+        "mean_abs_between_cluster_correlation": float(
+            np.mean(between_values) if between_values else 0.0
+        ),
+        "mean_abs_intercluster_component_correlation": float(
+            np.mean(offdiag) if offdiag.size else 0.0
+        ),
+    }
+    return intercluster, summary
+
+
 def _assemble_model(
     clusters: list[list[int]],
     corr: np.ndarray,
@@ -769,11 +866,19 @@ def _assemble_model(
         if rows
         else pd.DataFrame()
     )
+    cluster_table = pd.DataFrame(cluster_rows)
+    intercluster_correlation, sas_summary = _cluster_separation_diagnostics(
+        clusters,
+        corr,
+        coefficients,
+        feature_table,
+        cluster_table,
+    )
     return ClusterModel(
         clusters=clusters,
         correlation=corr,
         feature_table=feature_table,
-        cluster_table=pd.DataFrame(cluster_rows),
+        cluster_table=cluster_table,
         backend=decision_actual,
         device=decision_device,
         backend_reason=decision_reason,
@@ -784,6 +889,8 @@ def _assemble_model(
         score_coefficients=coefficients,
         max_second_eigenvalue=max_second_eigenvalue,
         proportion=proportion,
+        intercluster_correlation=intercluster_correlation,
+        sas_summary=sas_summary,
     )
 
 
