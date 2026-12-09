@@ -220,6 +220,98 @@ class _CommonMixin:
         # the internal missing/rare sentinels.
         return (_VALUE_PREFIX + values).fillna(_MISSING)
 
+    def _try_fast_categorical_codes(
+        self,
+        series: pd.Series,
+    ) -> tuple[np.ndarray, dict[str, int], int, int, int] | None:
+        """Use pandas categorical codes when no pooling/truncation is required.
+
+        The fallback path remains authoritative for rare-category pooling,
+        high-cardinality truncation, or string-normalization collisions.
+        """
+        if not isinstance(series.dtype, pd.CategoricalDtype):
+            return None
+
+        raw_codes = series.cat.codes.to_numpy(dtype=np.int32, copy=False)
+        categories = series.cat.categories
+        if len(categories) == 0:
+            return None
+
+        observed_mask = raw_codes >= 0
+        observed_codes = raw_codes[observed_mask]
+        counts = np.bincount(
+            observed_codes,
+            minlength=len(categories),
+        ).astype(np.int64, copy=False)
+        present_codes = np.flatnonzero(counts > 0)
+        missing_count = int((~observed_mask).sum())
+        minimum = max(
+            int(self.min_category_count),
+            int(np.ceil(float(self.rare_category_fraction) * len(series))),
+        )
+
+        # If any observed level would be pooled, use the reference path.
+        if present_codes.size and np.any(counts[present_codes] < minimum):
+            return None
+
+        explicit_levels = int(present_codes.size) + int(missing_count > 0)
+        max_explicit = max(1, int(self.max_categories) - 1)
+        if explicit_levels > max_explicit:
+            return None
+
+        category_values = pd.Series(
+            categories.take(present_codes),
+            dtype="object",
+        ).astype("string")
+        labels = (_VALUE_PREFIX + category_values).to_numpy(dtype=object)
+        if len(set(labels.tolist())) != len(labels):
+            return None
+
+        first = np.full(len(categories), len(series), dtype=np.int64)
+        if observed_codes.size:
+            positions = np.flatnonzero(observed_mask)
+            np.minimum.at(first, observed_codes, positions)
+
+        entries: list[tuple[str, int, int, int | None]] = [
+            (
+                str(label),
+                int(counts[int(code)]),
+                int(first[int(code)]),
+                int(code),
+            )
+            for code, label in zip(present_codes, labels, strict=True)
+        ]
+        if missing_count:
+            missing_first = int(np.flatnonzero(~observed_mask)[0])
+            entries.append((_MISSING, missing_count, missing_first, None))
+        entries.sort(key=lambda item: (-item[1], item[2]))
+
+        mapping = {
+            label: index
+            for index, (label, _, _, _) in enumerate(entries)
+        }
+        lookup = np.full(len(categories), -1, dtype=np.int32)
+        missing_code = -1
+        for index, (_, _, _, raw_code) in enumerate(entries):
+            if raw_code is None:
+                missing_code = index
+            else:
+                lookup[int(raw_code)] = index
+
+        codes = np.empty(len(series), dtype=np.int32)
+        if observed_mask.any():
+            codes[observed_mask] = lookup[raw_codes[observed_mask]]
+        if (~observed_mask).any():
+            codes[~observed_mask] = missing_code
+
+        return (
+            codes,
+            mapping,
+            len(mapping),
+            int(present_codes.size),
+            missing_count,
+        )
+
     def _make_categorical_codes_from_normalized(
         self,
         normalized: pd.Series,

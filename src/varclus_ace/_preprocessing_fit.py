@@ -179,6 +179,25 @@ class _FitMixin:
         }
 
     @staticmethod
+    def _profile_categorical_counts(
+        series: pd.Series,
+        kind: str,
+        *,
+        n_unique: int,
+        n_missing: int,
+    ) -> dict[str, Any]:
+        n_observed = int(len(series) - n_missing)
+        return {
+            "input_kind": kind,
+            "input_dtype": str(series.dtype),
+            "n_unique": int(n_unique),
+            "unique_ratio": float(n_unique / max(n_observed, 1)),
+            "missing_rate": float(n_missing / max(len(series), 1)),
+            "constant": bool(n_unique <= 1),
+            "all_missing": bool(n_observed == 0),
+        }
+
+    @staticmethod
     def _profile_categorical_input(
         series: pd.Series,
         kind: str,
@@ -192,16 +211,12 @@ class _FitMixin:
             observed = normalized.loc[~missing]
         n_unique = int(observed.nunique(dropna=True))
         n_missing = int(missing.sum())
-        n_observed = int(len(series) - n_missing)
-        return {
-            "input_kind": kind,
-            "input_dtype": str(series.dtype),
-            "n_unique": n_unique,
-            "unique_ratio": float(n_unique / max(n_observed, 1)),
-            "missing_rate": float(n_missing / max(len(series), 1)),
-            "constant": bool(n_unique <= 1),
-            "all_missing": bool(n_observed == 0),
-        }
+        return _FitMixin._profile_categorical_counts(
+            series,
+            kind,
+            n_unique=n_unique,
+            n_missing=n_missing,
+        )
 
     def _fit_feature(
         self,
@@ -260,15 +275,25 @@ class _FitMixin:
             assert best is not None
             state, oof = best[1], best[2]
         else:
-            normalized = self._normalize_categorical(series)
-            profile = self._profile_categorical_input(
-                series,
-                kind,
-                normalized,
-            )
-            codes, mapping, actual_bins = self._make_categorical_codes_from_normalized(
-                normalized
-            )
+            fast = self._try_fast_categorical_codes(series)
+            if fast is None:
+                normalized = self._normalize_categorical(series)
+                profile = self._profile_categorical_input(
+                    series,
+                    kind,
+                    normalized,
+                )
+                codes, mapping, actual_bins = (
+                    self._make_categorical_codes_from_normalized(normalized)
+                )
+            else:
+                codes, mapping, actual_bins, n_unique, n_missing = fast
+                profile = self._profile_categorical_counts(
+                    series,
+                    kind,
+                    n_unique=n_unique,
+                    n_missing=n_missing,
+                )
             state, oof, _ = self._fit_codes(
                 codes,
                 actual_bins,
@@ -349,11 +374,21 @@ class _FitMixin:
             )
             return state, output, profile
 
-        normalized = self._normalize_categorical(series)
-        profile = self._profile_categorical_input(series, kind, normalized)
-        codes, mapping, n_bins = self._make_categorical_codes_from_normalized(
-            normalized
-        )
+        fast = self._try_fast_categorical_codes(series)
+        if fast is None:
+            normalized = self._normalize_categorical(series)
+            profile = self._profile_categorical_input(series, kind, normalized)
+            codes, mapping, n_bins = self._make_categorical_codes_from_normalized(
+                normalized
+            )
+        else:
+            codes, mapping, n_bins, n_unique, n_missing = fast
+            profile = self._profile_categorical_counts(
+                series,
+                kind,
+                n_unique=n_unique,
+                n_missing=n_missing,
+            )
         counts = np.bincount(codes, minlength=n_bins).astype(np.float64)
         frequencies = (counts + 1.0) / (counts.sum() + n_bins)
         log_frequency = np.log(frequencies)

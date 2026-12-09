@@ -439,3 +439,72 @@ def test_finite_numeric_candidate_reuse_matches_public_helper():
     assert encoder._candidate_bin_counts_from_finite(
         finite
     ) == encoder._candidate_bin_counts(values)
+
+
+def test_safe_categorical_code_fast_path_matches_reference_encoder(monkeypatch):
+    rng = np.random.default_rng(501)
+    n = 900
+    X = pd.DataFrame(
+        {
+            "cat": pd.Categorical(
+                rng.choice(["a", "b", "c", "d"], size=n),
+                categories=["a", "b", "c", "d"],
+            ),
+            "x": rng.normal(size=n),
+        }
+    )
+    X.loc[rng.choice(n, 30, replace=False), "cat"] = None
+    y = (X["x"].to_numpy() + rng.normal(scale=0.8, size=n) > 0).astype(int)
+
+    fast = MixedDataEncoder(
+        optimization="fast",
+        n_jobs=1,
+        random_state=501,
+    )
+    reference = MixedDataEncoder(
+        optimization="fast",
+        n_jobs=1,
+        random_state=501,
+    )
+    monkeypatch.setattr(
+        reference,
+        "_try_fast_categorical_codes",
+        lambda series: None,
+    )
+
+    actual = fast.fit_transform(X, y)
+    expected = reference.fit_transform(X, y)
+
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+    assert fast.feature_states_[0].quality == pytest.approx(
+        reference.feature_states_[0].quality
+    )
+
+
+def test_categorical_fast_path_falls_back_when_rare_pooling_is_needed():
+    X = pd.Series(
+        pd.Categorical(["common"] * 100 + ["rare"]),
+        name="cat",
+    )
+    encoder = MixedDataEncoder(
+        min_category_count=2,
+        rare_category_fraction=0.0,
+        optimization="fast",
+    )
+
+    assert encoder._try_fast_categorical_codes(X) is None
+
+
+def test_categorical_fast_path_falls_back_when_cardinality_exceeds_limit():
+    X = pd.Series(
+        pd.Categorical([f"c{i}" for i in range(20)] * 5),
+        name="cat",
+    )
+    encoder = MixedDataEncoder(
+        max_categories=8,
+        min_category_count=1,
+        rare_category_fraction=0.0,
+        optimization="fast",
+    )
+
+    assert encoder._try_fast_categorical_codes(X) is None
