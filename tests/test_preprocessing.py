@@ -508,3 +508,57 @@ def test_categorical_fast_path_falls_back_when_cardinality_exceeds_limit():
     )
 
     assert encoder._try_fast_categorical_codes(X) is None
+
+
+def test_categorical_transform_lut_matches_string_mapping_with_rare_and_missing():
+    series = pd.Series(
+        pd.Categorical(
+            ["a", "b", None, "rare", "a", "new"],
+            categories=["a", "b", "rare", "new"],
+        )
+    )
+    encoder = MixedDataEncoder(optimization="fast")
+    normalized = encoder._normalize_categorical(series)
+    mapping = {
+        "__ACE_VALUE__a": 0,
+        "__ACE_VALUE__b": 1,
+        "__ACE_MISSING__": 2,
+        "__ACE_RARE__": 3,
+    }
+
+    fast = encoder._categorical_transform_codes(
+        series,
+        mapping,
+        prefixed=True,
+    )
+    rare_code = mapping["__ACE_RARE__"]
+    reference = normalized.map(mapping).fillna(rare_code).to_numpy(
+        dtype=np.int32,
+        copy=False,
+    )
+
+    np.testing.assert_array_equal(fast, reference)
+
+
+def test_categorical_transform_lut_preserves_unknown_without_rare_bucket():
+    train = pd.Series(pd.Categorical(["a", "b", "a"]))
+    test_series = pd.Series(
+        pd.Categorical(["a", "c", None], categories=["a", "b", "c"])
+    )
+    encoder = MixedDataEncoder(
+        optimization="fast",
+        min_category_count=1,
+        rare_category_fraction=0.0,
+    )
+    normalized = encoder._normalize_categorical(train)
+    _, mapping, _ = encoder._make_categorical_codes_from_normalized(normalized)
+
+    codes = encoder._categorical_transform_codes(
+        test_series,
+        mapping,
+        prefixed=True,
+    )
+
+    assert codes[0] == mapping["__ACE_VALUE__a"]
+    assert codes[1] == -1
+    assert codes[2] == -1

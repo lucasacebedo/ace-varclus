@@ -330,6 +330,41 @@ class _CommonMixin:
         normalized = self._normalize_categorical(series)
         return self._make_categorical_codes_from_normalized(normalized)
 
+    @staticmethod
+    def _categorical_transform_codes(
+        series: pd.Series,
+        mapping: dict[str, int],
+        *,
+        prefixed: bool,
+    ) -> np.ndarray | None:
+        """Map pandas categorical rows through a tiny category-level LUT."""
+        if not isinstance(series.dtype, pd.CategoricalDtype):
+            return None
+
+        raw_codes = series.cat.codes.to_numpy(dtype=np.int32, copy=False)
+        categories = pd.Series(
+            series.cat.categories,
+            dtype="object",
+        ).astype("string")
+        if prefixed:
+            labels = (_VALUE_PREFIX + categories).to_numpy(dtype=object)
+        else:
+            labels = categories.to_numpy(dtype=object)
+
+        rare_code = int(mapping.get(_RARE, -1))
+        lookup = np.fromiter(
+            (int(mapping.get(str(label), rare_code)) for label in labels),
+            dtype=np.int32,
+            count=len(labels),
+        )
+        output = np.empty(len(series), dtype=np.int32)
+        observed = raw_codes >= 0
+        if observed.any():
+            output[observed] = lookup[raw_codes[observed]]
+        if (~observed).any():
+            output[~observed] = int(mapping.get(_MISSING, -1))
+        return output
+
     def _transform_feature(self, series: pd.Series, state: _FeatureState) -> np.ndarray:
         if state.mode == 'robust':
             values = self._numeric_values(series, state.kind)
@@ -354,16 +389,25 @@ class _CommonMixin:
             # New fitted states prefix observed literals to avoid sentinel
             # collisions. Detect older alpha states and preserve compatibility.
             prefixed = bool(getattr(state, "category_values_prefixed", False))
-            normalized = (
-                self._normalize_categorical(series)
-                if prefixed
-                else series.astype('string').fillna(_MISSING)
+            codes = self._categorical_transform_codes(
+                series,
+                mapping,
+                prefixed=prefixed,
             )
-            rare_code = mapping.get(_RARE, -1)
-            mapped = normalized.map(mapping)
-            if _MISSING not in mapping:
-                mapped = mapped.mask(normalized.eq(_MISSING), -1)
-            codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
+            if codes is None:
+                normalized = (
+                    self._normalize_categorical(series)
+                    if prefixed
+                    else series.astype('string').fillna(_MISSING)
+                )
+                rare_code = mapping.get(_RARE, -1)
+                mapped = normalized.map(mapping)
+                if _MISSING not in mapping:
+                    mapped = mapped.mask(normalized.eq(_MISSING), -1)
+                codes = mapped.fillna(rare_code).to_numpy(
+                    dtype=np.int32,
+                    copy=False,
+                )
         encoding = np.asarray(state.full_encoding, dtype=np.float64)
         unknown = np.asarray(state.unknown_encoding, dtype=np.float64)
         if encoding.ndim == 1:
