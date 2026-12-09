@@ -386,7 +386,7 @@ def test_preprocessing_sample_none_keeps_full_fit_rows():
 
 
 
-def test_sas_style_cluster_diagnostics_are_exposed():
+def test_structural_cluster_diagnostics_are_exposed():
     rng = np.random.default_rng(20261209)
     n = 4000
     latent_a = rng.normal(size=n)
@@ -408,7 +408,7 @@ def test_sas_style_cluster_diagnostics_are_exposed():
     )
     selector.fit(X)
 
-    summary = selector.sas_summary()
+    summary = selector.structure_summary()
     assert summary["mean_abs_within_cluster_correlation"] > (
         summary["mean_abs_between_cluster_correlation"]
     )

@@ -37,7 +37,7 @@ class ClusterModel:
     max_second_eigenvalue: float | None = None
     proportion: float | None = None
     intercluster_correlation: np.ndarray | None = None
-    sas_summary: dict[str, float] | None = None
+    structure_summary: dict[str, float] | None = None
 
     def score_observations(self, X: np.ndarray) -> np.ndarray:
         """Score rows with the fitted cluster-component coefficients.
@@ -867,7 +867,7 @@ def _assemble_model(
         else pd.DataFrame()
     )
     cluster_table = pd.DataFrame(cluster_rows)
-    intercluster_correlation, sas_summary = _cluster_separation_diagnostics(
+    intercluster_correlation, structure_summary = _cluster_separation_diagnostics(
         clusters,
         corr,
         coefficients,
@@ -890,7 +890,7 @@ def _assemble_model(
         max_second_eigenvalue=max_second_eigenvalue,
         proportion=proportion,
         intercluster_correlation=intercluster_correlation,
-        sas_summary=sas_summary,
+        structure_summary=structure_summary,
     )
 
 
