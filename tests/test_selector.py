@@ -423,3 +423,43 @@ def test_auto_quality_preserves_sas_refinement_for_normal_widths():
     assert selector._resolve_quality(40, 1_000_000) == "exact"
     assert selector._resolve_quality(240, 1_000_000) == "balanced"
     assert selector._resolve_quality(1500, 10_000) == "fast"
+
+
+
+def test_default_selection_does_not_reinject_global_predictive_guardrail():
+    rng = np.random.default_rng(20261210)
+    n = 5000
+    latent = rng.normal(size=n)
+    X = pd.DataFrame(
+        {
+            "x1": latent + rng.normal(scale=0.05, size=n),
+            "x2": latent + rng.normal(scale=0.05, size=n),
+            "x3": latent + rng.normal(scale=0.05, size=n),
+            "z1": rng.normal(size=n),
+            "z2": rng.normal(size=n),
+        }
+    )
+    y = (latent + rng.normal(scale=0.5, size=n) > 0).astype(int)
+
+    selector = VarClusACE(random_state=7)
+    selector.fit(X, y)
+
+    assert selector.predictive_guardrail is False
+    assert len(selector.predictive_guardrail_features_) == 0
+    assert len(selector.selected_feature_indices_) <= (
+        len(selector.cluster_model_.clusters) + 1
+    )
+
+
+def test_predictive_guardrail_remains_explicitly_available():
+    rng = np.random.default_rng(20261211)
+    n = 3000
+    X = pd.DataFrame({f"x{i}": rng.normal(size=n) for i in range(12)})
+    y = (X["x0"] + X["x1"] > 0).astype(int).to_numpy()
+
+    selector = VarClusACE(
+        predictive_guardrail=True,
+        random_state=8,
+    )
+    selector.fit(X, y)
+    assert selector.predictive_guardrail is True

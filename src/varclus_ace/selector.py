@@ -168,6 +168,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         representatives_per_cluster: int | str = "auto",
         supervised_weight: float | str = "auto",
         complementarity_weight: float | str = "auto",
+        predictive_guardrail: bool = False,
         quality: str = "auto",
         backend: str = "auto",
         component: str = "principal",
@@ -200,6 +201,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.representatives_per_cluster = representatives_per_cluster
         self.supervised_weight = supervised_weight
         self.complementarity_weight = complementarity_weight
+        self.predictive_guardrail = predictive_guardrail
         self.quality = quality
         self.backend = backend
         self.component = component
@@ -683,7 +685,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         # score above still rewards complementary information.
         predictive_guardrail: list[int] = []
         if (
-            y is not None
+            self.predictive_guardrail
+            and y is not None
             and self.preprocessor_.target_type_ == "binary"
             and signal_strength > 0.0
             and self.active_feature_indices_.size
@@ -815,6 +818,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "supervised_weight": weight,
             "complementarity_weight": complementarity_weight,
             "signal_strength": signal_strength,
+            "predictive_guardrail": bool(self.predictive_guardrail),
             "predictive_guardrail_count": len(predictive_guardrail),
         }
         self.diagnostics_ = {
@@ -826,6 +830,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "n_clusters": int(len(self.cluster_model_.clusters)),
             "sas_cluster_summary": dict(self.cluster_model_.sas_summary or {}),
             "n_selected_original_features": int(len(self.selected_feature_indices_)),
+            "predictive_guardrail": bool(self.predictive_guardrail),
             "predictive_guardrail_count": int(len(predictive_guardrail)),
             "n_selected_encoded_features": int(len(self.selected_encoded_indices_)),
             "target_type": self.preprocessor_.target_type_,
@@ -856,6 +861,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         y: Any | None,
         signal_strength: float,
     ) -> float:
+        if not isinstance(self.predictive_guardrail, (bool, np.bool_)):
+            raise ValueError("predictive_guardrail must be a boolean.")
         if self.complementarity_weight != "auto":
             value = float(self.complementarity_weight)
             if not 0.0 <= value <= 1.0:
@@ -1105,8 +1112,12 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             return 1
         eigenvalue_2 = float(row.iloc[0]["eigenvalue_2"])
         variance_proportion = float(row.iloc[0]["variance_proportion"])
-        if eigenvalue_2 >= 0.75 or (
-            len(group) >= 5 and variance_proportion < 0.60
+        # Final PROC VARCLUS-style clusters are intended to be approximately
+        # one-dimensional. Keep one representative by default. A second is
+        # justified only when the final cluster is still structurally weak,
+        # not merely because its second eigenvalue is moderately large.
+        if eigenvalue_2 > 0.95 or (
+            len(group) >= 8 and variance_proportion < 0.50
         ):
             return min(2, len(group))
         return 1
