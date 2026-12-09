@@ -369,3 +369,23 @@ def test_selected_feature_transform_rejects_invalid_indices():
         encoder.transform_feature_indices(X.head(), [X.shape[1]])
     with pytest.raises(ValueError, match="duplicates"):
         encoder.transform_feature_indices(X.head(), [0, 0])
+
+
+def test_preprocessor_caches_exact_input_profile_during_fit():
+    X = pd.DataFrame(
+        {
+            "numeric": [1.0, 1.0, np.inf, np.nan, 2.0, 2.0],
+            "category": ["a", "a", "b", None, "b", "c"],
+            "constant": [7] * 6,
+        }
+    )
+    y = np.asarray([0, 1, 0, 1, 0, 1])
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1).fit(X, y)
+
+    profile = encoder.input_profile_.set_index("feature")
+    assert profile.loc["numeric", "n_unique"] == 2
+    assert profile.loc["numeric", "missing_rate"] == pytest.approx(2 / 6)
+    assert not bool(profile.loc["numeric", "all_missing"])
+    assert profile.loc["category", "n_unique"] == 3
+    assert profile.loc["category", "missing_rate"] == pytest.approx(1 / 6)
+    assert bool(profile.loc["constant", "constant"])

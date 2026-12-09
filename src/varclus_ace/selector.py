@@ -384,6 +384,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         return self
 
     def _profile_input(self, X: Any) -> pd.DataFrame:
+        cached = getattr(self.preprocessor_, "input_profile_", None)
+        if cached is not None and len(cached) == self.n_features_in_:
+            return cached.copy(deep=False)
+
         if isinstance(X, pd.DataFrame):
             frame = X.loc[:, list(self.feature_names_in_)]
         else:

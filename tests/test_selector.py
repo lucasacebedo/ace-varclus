@@ -289,3 +289,27 @@ def test_identity_collapse_reuses_encoded_matrix_without_copy():
     np.testing.assert_array_equal(projected, encoded)
     rescored = projector.transform(encoded)
     np.testing.assert_allclose(rescored, encoded.astype(np.float64), rtol=0.0, atol=0.0)
+
+
+def test_selector_reuses_preprocessor_profile_without_rescanning(monkeypatch):
+    X, y = _correlated_mixed_frame(n=800, seed=306)
+    selector = VarClusACE(
+        optimization="fast",
+        quality="fast",
+        n_jobs=1,
+        random_state=306,
+    )
+
+    original = selector._profile_input
+
+    def cached_only(data):
+        assert hasattr(selector.preprocessor_, "input_profile_")
+        return original(data)
+
+    monkeypatch.setattr(selector, "_profile_input", cached_only)
+    selector.fit(X, y)
+
+    pd.testing.assert_frame_equal(
+        selector.input_profile_.reset_index(drop=True),
+        selector.preprocessor_.input_profile_.reset_index(drop=True),
+    )

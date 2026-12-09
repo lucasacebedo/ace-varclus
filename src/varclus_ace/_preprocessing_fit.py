@@ -56,6 +56,16 @@ class _FitMixin:
         ]
         results = Parallel(n_jobs=self.n_jobs_, prefer="threads")(tasks)
         self.feature_states_ = [item[0] for item in results]
+        self.input_profile_ = pd.DataFrame(
+            [
+                {
+                    "feature_index": index,
+                    "feature": name,
+                    **item[2],
+                }
+                for index, (name, item) in enumerate(zip(frame.columns, results, strict=True))
+            ]
+        )
         self.feature_names_out_ = np.asarray(
             [name for state in self.feature_states_ for name in state.output_names],
             dtype=object,
@@ -140,6 +150,47 @@ class _FitMixin:
         fallback["fallback_reason"] = reason
         return fallback
 
+    @staticmethod
+    def _profile_numeric_input(
+        series: pd.Series,
+        kind: str,
+        values: np.ndarray,
+    ) -> dict[str, Any]:
+        missing = ~np.isfinite(values)
+        observed = values[~missing]
+        n_unique = int(pd.unique(observed).size) if observed.size else 0
+        n_missing = int(missing.sum())
+        n_observed = int(len(series) - n_missing)
+        return {
+            "input_kind": kind,
+            "input_dtype": str(series.dtype),
+            "n_unique": n_unique,
+            "unique_ratio": float(n_unique / max(n_observed, 1)),
+            "missing_rate": float(n_missing / max(len(series), 1)),
+            "constant": bool(n_unique <= 1),
+            "all_missing": bool(n_observed == 0),
+        }
+
+    @staticmethod
+    def _profile_categorical_input(
+        series: pd.Series,
+        kind: str,
+    ) -> dict[str, Any]:
+        missing = series.isna().to_numpy()
+        observed = series.loc[~missing].astype("string")
+        n_unique = int(observed.nunique(dropna=True))
+        n_missing = int(missing.sum())
+        n_observed = int(len(series) - n_missing)
+        return {
+            "input_kind": kind,
+            "input_dtype": str(series.dtype),
+            "n_unique": n_unique,
+            "unique_ratio": float(n_unique / max(n_observed, 1)),
+            "missing_rate": float(n_missing / max(len(series), 1)),
+            "constant": bool(n_unique <= 1),
+            "all_missing": bool(n_observed == 0),
+        }
+
     def _fit_feature(
         self,
         series: pd.Series,
@@ -149,7 +200,7 @@ class _FitMixin:
         fold_ids: np.ndarray | None,
         target: dict[str, Any],
         return_oof: bool,
-    ) -> tuple[_FeatureState, np.ndarray]:
+    ) -> tuple[_FeatureState, np.ndarray, dict[str, Any]]:
         if self.mode_ == "unsupervised":
             return self._fit_unsupervised_feature(
                 series,
@@ -162,6 +213,7 @@ class _FitMixin:
 
         if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
+            profile = self._profile_numeric_input(series, kind, values)
             candidate_bins = self._candidate_bin_counts(values)
             best: tuple[float, _FeatureState, np.ndarray] | None = None
             for n_bins in candidate_bins:
@@ -187,6 +239,7 @@ class _FitMixin:
             assert best is not None
             state, oof = best[1], best[2]
         else:
+            profile = self._profile_categorical_input(series, kind)
             codes, mapping, actual_bins = self._make_categorical_codes(series)
             state, oof, _ = self._fit_codes(
                 codes,
@@ -202,8 +255,12 @@ class _FitMixin:
             )
 
         if return_oof:
-            return state, oof
-        return state, np.empty((len(series), 0), dtype=self.output_dtype_)
+            return state, oof, profile
+        return (
+            state,
+            np.empty((len(series), 0), dtype=self.output_dtype_),
+            profile,
+        )
 
     def _fit_unsupervised_feature(
         self,
@@ -212,9 +269,10 @@ class _FitMixin:
         kind: str,
         *,
         return_output: bool,
-    ) -> tuple[_FeatureState, np.ndarray]:
+    ) -> tuple[_FeatureState, np.ndarray, dict[str, Any]]:
         if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
+            profile = self._profile_numeric_input(series, kind, values)
             finite = values[np.isfinite(values)]
             median = float(np.median(finite)) if finite.size else 0.0
             q25, q75 = (
@@ -254,8 +312,9 @@ class _FitMixin:
                 add_missing_indicator=add_indicator,
                 diagnostics={"missing_rate": float(missing.mean())},
             )
-            return state, output
+            return state, output, profile
 
+        profile = self._profile_categorical_input(series, kind)
         codes, mapping, n_bins = self._make_categorical_codes(series)
         counts = np.bincount(codes, minlength=n_bins).astype(np.float64)
         frequencies = (counts + 1.0) / (counts.sum() + n_bins)
@@ -282,4 +341,4 @@ class _FitMixin:
             unknown_encoding=np.asarray([np.log(1.0 / (counts.sum() + n_bins))]),
             diagnostics={"missing_bin": _MISSING in mapping},
         )
-        return state, output
+        return state, output, profile
