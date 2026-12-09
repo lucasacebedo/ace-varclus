@@ -48,7 +48,29 @@ class _CollapseProjector:
         """Fit collapse state and return the training projection in one pass."""
         columns: list[_CollapseColumn] = []
         projected: list[np.ndarray] = []
-        values = np.asarray(encoded, dtype=np.float64)
+        raw_values = np.asarray(encoded)
+
+        # Binary WOE and regression target-mean encoding normally produce one
+        # encoded column per original feature. In that common case collapse is
+        # exactly the identity: reuse the existing encoded matrix instead of
+        # allocating and populating a second full float64 matrix.
+        identity_groups = (
+            raw_values.ndim == 2
+            and raw_values.shape[1] == n_groups
+            and groups.shape == (n_groups,)
+            and np.array_equal(groups, np.arange(n_groups, dtype=groups.dtype))
+        )
+        if identity_groups:
+            columns = [
+                _CollapseColumn(
+                    indices=np.asarray([group_id], dtype=np.int64),
+                    mode="single",
+                )
+                for group_id in range(n_groups)
+            ]
+            return cls(columns), raw_values
+
+        values = np.asarray(raw_values, dtype=np.float64)
         for group_id in range(n_groups):
             indices = np.flatnonzero(groups == group_id)
             block = np.asarray(values[:, indices], dtype=np.float64)

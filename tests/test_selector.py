@@ -270,3 +270,22 @@ def test_fused_collapse_projection_reuses_exact_training_axis():
         rtol=1e-10,
         atol=1e-10,
     )
+
+
+def test_identity_collapse_reuses_encoded_matrix_without_copy():
+    from varclus_ace.selector import _CollapseProjector
+
+    encoded = np.arange(600, dtype=np.float32).reshape(120, 5)
+    groups = np.arange(5, dtype=np.int64)
+
+    projector, projected = _CollapseProjector.fit_transform(
+        encoded,
+        groups,
+        n_groups=5,
+    )
+
+    assert np.shares_memory(projected, encoded)
+    assert projected.dtype == encoded.dtype
+    np.testing.assert_array_equal(projected, encoded)
+    rescored = projector.transform(encoded)
+    np.testing.assert_allclose(rescored, encoded.astype(np.float64), rtol=0.0, atol=0.0)
