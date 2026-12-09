@@ -210,17 +210,23 @@ class _CommonMixin:
         # the internal missing/rare sentinels.
         return (_VALUE_PREFIX + values).fillna(_MISSING)
 
-    def _make_categorical_codes(self, series: pd.Series) -> tuple[np.ndarray, dict[str, int], int]:
-        normalized = self._normalize_categorical(series)
+    def _make_categorical_codes_from_normalized(
+        self,
+        normalized: pd.Series,
+    ) -> tuple[np.ndarray, dict[str, int], int]:
         mapping = _categorical_mapping(
             normalized,
             min_category_count=self.min_category_count,
             rare_category_fraction=self.rare_category_fraction,
             max_categories=self.max_categories,
-            n_rows=len(series),
+            n_rows=len(normalized),
         )
         codes = assign_mapped_codes(normalized, mapping)
         return (codes, mapping, len(mapping))
+
+    def _make_categorical_codes(self, series: pd.Series) -> tuple[np.ndarray, dict[str, int], int]:
+        normalized = self._normalize_categorical(series)
+        return self._make_categorical_codes_from_normalized(normalized)
 
     def _transform_feature(self, series: pd.Series, state: _FeatureState) -> np.ndarray:
         if state.mode == 'robust':

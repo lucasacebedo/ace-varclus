@@ -389,3 +389,42 @@ def test_preprocessor_caches_exact_input_profile_during_fit():
     assert profile.loc["category", "n_unique"] == 3
     assert profile.loc["category", "missing_rate"] == pytest.approx(1 / 6)
     assert bool(profile.loc["constant", "constant"])
+
+
+def test_categorical_normalization_is_reused_without_changing_encoding(monkeypatch):
+    X, y = _binary_frame(n=360, seed=401)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=401)
+    calls = 0
+    original = encoder._normalize_categorical
+
+    def counted(series):
+        nonlocal calls
+        calls += 1
+        return original(series)
+
+    monkeypatch.setattr(encoder, "_normalize_categorical", counted)
+    transformed = encoder.fit_transform(X, y)
+
+    categorical_count = sum(
+        kind == "categorical"
+        for kind in encoder.feature_kinds_.values()
+    )
+    assert calls == categorical_count
+    assert np.isfinite(transformed).all()
+
+
+def test_normalized_categorical_fast_path_matches_public_code_path():
+    X, y = _binary_frame(n=320, seed=402)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=402)
+    encoder.fit(X, y)
+    series = X["channel"]
+    normalized = encoder._normalize_categorical(series)
+
+    codes_a, mapping_a, bins_a = encoder._make_categorical_codes(series)
+    codes_b, mapping_b, bins_b = encoder._make_categorical_codes_from_normalized(
+        normalized
+    )
+
+    assert mapping_a == mapping_b
+    assert bins_a == bins_b
+    np.testing.assert_array_equal(codes_a, codes_b)
