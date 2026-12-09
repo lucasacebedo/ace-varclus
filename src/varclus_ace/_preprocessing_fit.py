@@ -240,6 +240,7 @@ class _FitMixin:
                 codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(
                     values,
                     n_bins,
+                    finite=finite,
                 )
                 state, oof, objective = self._fit_codes(
                     codes,

@@ -198,12 +198,19 @@ class _CommonMixin:
         finite = values[np.isfinite(values)]
         return self._candidate_bin_counts_from_finite(finite)
 
-    def _make_numeric_codes(self, values: np.ndarray, requested_bins: int) -> tuple[np.ndarray, np.ndarray, int, int | None]:
+    def _make_numeric_codes(
+        self,
+        values: np.ndarray,
+        requested_bins: int,
+        *,
+        finite: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, int, int | None]:
         return _numeric_codes(
             values,
             requested_bins,
             tuning_sample_size=self.tuning_sample_size,
             random_state=self.random_state,
+            finite=finite,
         )
 
     @staticmethod
