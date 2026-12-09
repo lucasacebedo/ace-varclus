@@ -155,9 +155,16 @@ class _FitMixin:
         series: pd.Series,
         kind: str,
         values: np.ndarray,
+        *,
+        finite_mask: np.ndarray | None = None,
+        finite: np.ndarray | None = None,
     ) -> dict[str, Any]:
-        missing = ~np.isfinite(values)
-        observed = values[~missing]
+        if finite_mask is None:
+            finite_mask = np.isfinite(values)
+        if finite is None:
+            finite = values[finite_mask]
+        missing = ~finite_mask
+        observed = finite
         n_unique = int(pd.unique(observed).size) if observed.size else 0
         n_missing = int(missing.sum())
         n_observed = int(len(series) - n_missing)
@@ -218,8 +225,16 @@ class _FitMixin:
 
         if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
-            profile = self._profile_numeric_input(series, kind, values)
-            candidate_bins = self._candidate_bin_counts(values)
+            finite_mask = np.isfinite(values)
+            finite = values[finite_mask]
+            profile = self._profile_numeric_input(
+                series,
+                kind,
+                values,
+                finite_mask=finite_mask,
+                finite=finite,
+            )
+            candidate_bins = self._candidate_bin_counts_from_finite(finite)
             best: tuple[float, _FeatureState, np.ndarray] | None = None
             for n_bins in candidate_bins:
                 codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(
@@ -284,8 +299,15 @@ class _FitMixin:
     ) -> tuple[_FeatureState, np.ndarray, dict[str, Any]]:
         if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
-            profile = self._profile_numeric_input(series, kind, values)
-            finite = values[np.isfinite(values)]
+            finite_mask = np.isfinite(values)
+            finite = values[finite_mask]
+            profile = self._profile_numeric_input(
+                series,
+                kind,
+                values,
+                finite_mask=finite_mask,
+                finite=finite,
+            )
             median = float(np.median(finite)) if finite.size else 0.0
             q25, q75 = (
                 np.quantile(finite, [0.25, 0.75])

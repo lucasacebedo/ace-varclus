@@ -177,8 +177,7 @@ class _CommonMixin:
             return values
         return pd.to_numeric(series, errors='coerce').to_numpy(dtype=np.float64)
 
-    def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
-        finite = values[np.isfinite(values)]
+    def _candidate_bin_counts_from_finite(self, finite: np.ndarray) -> list[int]:
         if finite.size == 0:
             return [1]
         if float(np.min(finite)) == float(np.max(finite)):
@@ -194,6 +193,10 @@ class _CommonMixin:
             candidates = [3, 4, 6, 8, 12, 16, 20, 32]
         candidates.append(heuristic)
         return sorted({max(2, value) for value in candidates})
+
+    def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
+        finite = values[np.isfinite(values)]
+        return self._candidate_bin_counts_from_finite(finite)
 
     def _make_numeric_codes(self, values: np.ndarray, requested_bins: int) -> tuple[np.ndarray, np.ndarray, int, int | None]:
         return _numeric_codes(

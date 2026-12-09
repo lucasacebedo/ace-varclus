@@ -428,3 +428,14 @@ def test_normalized_categorical_fast_path_matches_public_code_path():
     assert mapping_a == mapping_b
     assert bins_a == bins_b
     np.testing.assert_array_equal(codes_a, codes_b)
+
+
+def test_finite_numeric_candidate_reuse_matches_public_helper():
+    values = np.asarray([1.0, 2.0, np.nan, np.inf, -np.inf, 3.0, 4.0])
+    encoder = MixedDataEncoder(optimization="fast")
+    encoder.optimization_ = "fast"
+    finite = values[np.isfinite(values)]
+
+    assert encoder._candidate_bin_counts_from_finite(
+        finite
+    ) == encoder._candidate_bin_counts(values)
