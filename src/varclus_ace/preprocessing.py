@@ -67,6 +67,20 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
             offset += block_width
         return output
 
+    def fit_transform_rows(
+        self,
+        X: Any,
+        y: Any | None,
+        rows: np.ndarray,
+    ) -> np.ndarray:
+        """Fit on all rows but materialize OOF encodings only for selected rows."""
+        row_indices = np.asarray(rows, dtype=np.int64)
+        return self._fit_internal(
+            X,
+            y,
+            return_oof=True,
+            output_rows=row_indices,
+        )
     def transform(self, X: Any) -> np.ndarray:
         check_is_fitted(self, 'feature_states_')
         validate_data(self, X, reset=False, skip_check_array=True)

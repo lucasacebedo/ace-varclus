@@ -14,7 +14,14 @@ from ._preprocessing_types import _EPS, _MISSING, _FeatureState
 
 
 class _FitMixin:
-    def _fit_internal(self, X: Any, y: Any | None, *, return_oof: bool) -> np.ndarray:
+    def _fit_internal(
+        self,
+        X: Any,
+        y: Any | None,
+        *,
+        return_oof: bool,
+        output_rows: np.ndarray | None = None,
+    ) -> np.ndarray:
         self._validate_params()
         validate_data(self, X, reset=True, skip_check_array=True)
         frame = self._to_frame(X, fitting=True)
@@ -51,6 +58,7 @@ class _FitMixin:
                 fold_ids,
                 target,
                 return_oof,
+                output_rows,
             )
             for name in frame.columns
         ]
@@ -95,13 +103,14 @@ class _FitMixin:
                 for state in self.feature_states_
             },
         }
+        output_length = len(frame) if output_rows is None else int(len(output_rows))
         if not return_oof:
-            return np.empty((len(frame), 0), dtype=self.output_dtype_)
+            return np.empty((output_length, 0), dtype=self.output_dtype_)
         blocks = [item[1] for item in results]
         if not blocks:
-            return np.empty((len(frame), 0), dtype=self.output_dtype_)
+            return np.empty((output_length, 0), dtype=self.output_dtype_)
         width = sum(block.shape[1] for block in blocks)
-        output = np.empty((len(frame), width), dtype=self.output_dtype_)
+        output = np.empty((output_length, width), dtype=self.output_dtype_)
         offset = 0
         for block in blocks:
             block_width = block.shape[1]
@@ -227,6 +236,7 @@ class _FitMixin:
         fold_ids: np.ndarray | None,
         target: dict[str, Any],
         return_oof: bool,
+        output_rows: np.ndarray | None = None,
     ) -> tuple[_FeatureState, np.ndarray, dict[str, Any]]:
         if self.mode_ == "unsupervised":
             return self._fit_unsupervised_feature(
@@ -234,6 +244,7 @@ class _FitMixin:
                 name,
                 kind,
                 return_output=return_oof,
+                output_rows=output_rows,
             )
         if y is None or fold_ids is None:
             raise RuntimeError("Supervised encoding requires a target and fold assignments.")
@@ -308,6 +319,8 @@ class _FitMixin:
             )
 
         if return_oof:
+            if output_rows is not None:
+                oof = oof[output_rows]
             return state, oof, profile
         return (
             state,
@@ -322,6 +335,7 @@ class _FitMixin:
         kind: str,
         *,
         return_output: bool,
+        output_rows: np.ndarray | None = None,
     ) -> tuple[_FeatureState, np.ndarray, dict[str, Any]]:
         if kind in {"numerical", "datetime"}:
             values = self._numeric_values(series, kind)
@@ -353,11 +367,15 @@ class _FitMixin:
             if add_indicator:
                 blocks.append(missing.astype(np.float64))
                 names.append(f"{name}__missing")
-            output = (
-                np.column_stack(blocks)
-                if return_output
-                else np.empty((len(series), 0), dtype=self.output_dtype_)
-            )
+            if return_output:
+                output = np.column_stack(blocks)
+                if output_rows is not None:
+                    output = output[output_rows]
+            else:
+                output = np.empty(
+                    (len(series) if output_rows is None else int(len(output_rows)), 0),
+                    dtype=self.output_dtype_,
+                )
             quality = float(np.var(transformed))
             state = _FeatureState(
                 name=name,
@@ -392,11 +410,15 @@ class _FitMixin:
         counts = np.bincount(codes, minlength=n_bins).astype(np.float64)
         frequencies = (counts + 1.0) / (counts.sum() + n_bins)
         log_frequency = np.log(frequencies)
-        output = (
-            log_frequency[codes][:, None]
-            if return_output
-            else np.empty((len(series), 0), dtype=self.output_dtype_)
-        )
+        if return_output:
+            output = log_frequency[codes][:, None]
+            if output_rows is not None:
+                output = output[output_rows]
+        else:
+            output = np.empty(
+                (len(series) if output_rows is None else int(len(output_rows)), 0),
+                dtype=self.output_dtype_,
+            )
         entropy = -float(
             np.sum(frequencies * np.log(np.clip(frequencies, _EPS, 1.0)))
         )

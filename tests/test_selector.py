@@ -313,3 +313,32 @@ def test_selector_reuses_preprocessor_profile_without_rescanning(monkeypatch):
         selector.input_profile_.reset_index(drop=True),
         selector.preprocessor_.input_profile_.reset_index(drop=True),
     )
+
+
+def test_fit_large_dataset_uses_bounded_clustering_sample():
+    rng = np.random.default_rng(20261209)
+    n = 30000
+    X = pd.DataFrame({f"x{i}": rng.normal(size=n) for i in range(12)})
+    y = (X["x0"] + 0.3 * X["x1"] > 0).astype(int).to_numpy()
+    selector = VarClusACE(
+        optimization="fast",
+        clustering_sample_size=5000,
+        n_jobs=1,
+        random_state=7,
+    )
+    selector.fit(X, y)
+    assert selector.n_samples_fit_ == n
+    assert selector.clustering_sample_rows_ == 5000
+    assert len(selector.selected_feature_indices_) > 0
+
+
+def test_clustering_sample_indices_are_deterministic_and_stratified():
+    n = 40000
+    y = np.zeros(n, dtype=int)
+    y[-4000:] = 1
+    selector = VarClusACE(clustering_sample_size=5000, random_state=123)
+    a = selector._clustering_sample_indices(y, n, 5000)
+    b = selector._clustering_sample_indices(y, n, 5000)
+    np.testing.assert_array_equal(a, b)
+    assert len(a) == 5000
+    assert 450 <= int(y[a].sum()) <= 550

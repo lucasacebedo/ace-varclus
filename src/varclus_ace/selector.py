@@ -293,9 +293,17 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             n_jobs=self.n_jobs,
             random_state=self.random_state,
         )
-        encoded = self.preprocessor_.fit_transform(X, y)
+        n_rows = int(len(X))
+        n_input_features = int(X.shape[1])
+        if return_training_output:
+            encoded = self.preprocessor_.fit_transform(X, y)
+            clustering_indices = np.arange(n_rows, dtype=np.int64)
+        else:
+            sample_size = self._resolve_clustering_sample_size(n_rows, n_input_features)
+            clustering_indices = self._clustering_sample_indices(y, n_rows, sample_size)
+            encoded = self.preprocessor_.fit_transform_rows(X, y, clustering_indices)
         preprocessing_seconds = time.perf_counter() - preprocessing_started
-        self.n_samples_fit_ = int(encoded.shape[0])
+        self.n_samples_fit_ = n_rows
         self.n_features_in_ = self.preprocessor_.n_features_in_
         self.feature_names_in_ = self.preprocessor_.feature_names_in_.copy()
 
@@ -331,7 +339,13 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         )
         threshold, proportion = self._clustering_controls()
         active_matrix = representative_matrix[:, self.active_feature_indices_]
-        clustering_matrix = self._clustering_view(active_matrix)
+        if return_training_output:
+            clustering_matrix = self._clustering_view(active_matrix)
+            selection_y = y
+        else:
+            clustering_matrix = active_matrix
+            self.clustering_sample_rows_ = int(len(clustering_indices))
+            selection_y = None if y is None else np.asarray(y)[clustering_indices]
         clustering_started = time.perf_counter()
         local_model = cluster_variables(
             clustering_matrix,
@@ -356,7 +370,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         clustering_seconds = time.perf_counter() - clustering_started
 
         selection_started = time.perf_counter()
-        self._select_representatives(y, representative_matrix)
+        self._select_representatives(selection_y, representative_matrix)
         selection_seconds = time.perf_counter() - selection_started
 
         output_started = time.perf_counter()
@@ -944,6 +958,43 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         target = int(150_000_000 / max(n_features * n_features, 1))
         return min(n_rows, max(5_000, min(25_000, target)))
 
+    def _clustering_sample_indices(
+        self,
+        y: Any | None,
+        n_rows: int,
+        sample_size: int,
+    ) -> np.ndarray:
+        if sample_size >= n_rows:
+            return np.arange(n_rows, dtype=np.int64)
+        rng = np.random.default_rng(self.random_state)
+        target = None if y is None else np.asarray(y)
+        if target is None or target.ndim != 1 or len(target) != n_rows:
+            return np.sort(rng.choice(n_rows, size=sample_size, replace=False)).astype(np.int64)
+        classes, inverse, counts = np.unique(target, return_inverse=True, return_counts=True)
+        if len(classes) < 2:
+            return np.sort(rng.choice(n_rows, size=sample_size, replace=False)).astype(np.int64)
+        raw = sample_size * counts.astype(np.float64) / float(n_rows)
+        per_class = np.minimum(np.floor(raw).astype(np.int64), counts)
+        remainder = int(sample_size - per_class.sum())
+        if remainder > 0:
+            order = np.argsort(-(raw - per_class))
+            for class_index in order:
+                if remainder <= 0:
+                    break
+                available = int(counts[class_index] - per_class[class_index])
+                if available <= 0:
+                    continue
+                take = min(available, remainder)
+                per_class[class_index] += take
+                remainder -= take
+        pieces = []
+        for class_index, take in enumerate(per_class):
+            if take > 0:
+                candidates = np.flatnonzero(inverse == class_index)
+                pieces.append(rng.choice(candidates, size=int(take), replace=False))
+        if not pieces:
+            return np.sort(rng.choice(n_rows, size=sample_size, replace=False)).astype(np.int64)
+        return np.sort(np.concatenate(pieces)).astype(np.int64)
     def _clustering_view(self, matrix: np.ndarray) -> np.ndarray:
         n_rows, n_features = matrix.shape
         sample_size = self._resolve_clustering_sample_size(n_rows, n_features)
