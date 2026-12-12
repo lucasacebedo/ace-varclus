@@ -421,6 +421,25 @@ def fit_binary_optimal_woe(
                 best = candidate_score
 
     if best is None:
+        if min_bin_fraction > 0.0 or min_events > 0 or min_nonevents > 0:
+            relaxed = fit_binary_optimal_woe(
+                values,
+                y,
+                fold_ids,
+                candidate_bin_counts,
+                alphas,
+                woe_clip,
+                bin_penalty,
+                prebin_count,
+                has_missing,
+                min_bin_fraction=0.0,
+                min_events=0,
+                min_nonevents=0,
+                mode=mode,
+                output_rows=output_rows,
+            )
+            relaxed["guardrails_relaxed"] = True
+            return relaxed
         raise RuntimeError("Optimal binning could not build a complete OOF candidate.")
 
     chosen_bins = int(best["finite_bins"])
@@ -531,4 +550,5 @@ def fit_binary_optimal_woe(
         "min_bin_fraction": float(min_bin_fraction),
         "min_events": int(min_events),
         "min_nonevents": int(min_nonevents),
+        "guardrails_relaxed": False,
     }
