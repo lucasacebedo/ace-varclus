@@ -8,10 +8,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
+import openml
 import pandas as pd
-from sklearn.datasets import fetch_openml
+import truststore
 
 from varclus_ace import MixedDataEncoder
+
+truststore.inject_into_ssl()
 
 
 DEFAULT_DATASET_ID = 42477
@@ -25,10 +28,44 @@ def _encode_binary_target(y: pd.Series) -> tuple[np.ndarray, list[str]]:
     return encoded.astype(np.int8, copy=False), [str(value) for value in classes]
 
 
-def _load_dataset(dataset_id: int) -> tuple[pd.DataFrame, np.ndarray, dict]:
-    bunch = fetch_openml(data_id=int(dataset_id), as_frame=True, parser="auto")
-    X = pd.DataFrame(bunch.data).reset_index(drop=True)
-    y, classes = _encode_binary_target(pd.Series(bunch.target).reset_index(drop=True))
+def _openml_cache_file(dataset_id: int) -> Path:
+    return (
+        Path.home()
+        / ".openml"
+        / "org"
+        / "openml"
+        / "www"
+        / "datasets"
+        / str(dataset_id)
+        / f"dataset_{dataset_id}.pq"
+    )
+
+
+def _load_dataset_once(
+    dataset_id: int,
+) -> tuple[pd.DataFrame, np.ndarray, dict]:
+    dataset = openml.datasets.get_dataset(
+        int(dataset_id),
+        download_data=True,
+        download_qualities=False,
+    )
+    target = dataset.default_target_attribute
+    if not target:
+        raise ValueError("Dataset has no default target.")
+
+    X, y_raw, _, _ = dataset.get_data(
+        target=str(target),
+        dataset_format="dataframe",
+    )
+    X = pd.DataFrame(X).reset_index(drop=True)
+    X.columns = [str(column) for column in X.columns]
+    y_raw = pd.Series(y_raw).reset_index(drop=True)
+
+    valid = ~y_raw.isna()
+    X = X.loc[valid].reset_index(drop=True)
+    y_raw = y_raw.loc[valid].reset_index(drop=True)
+    y, classes = _encode_binary_target(y_raw)
+
     numeric = []
     for column in X.columns:
         converted = pd.to_numeric(X[column], errors="coerce")
@@ -36,16 +73,33 @@ def _load_dataset(dataset_id: int) -> tuple[pd.DataFrame, np.ndarray, dict]:
         if finite.mean() >= 0.95 and converted.nunique(dropna=True) >= 8:
             X[column] = converted
             numeric.append(column)
+
     if len(numeric) < 5:
-        raise ValueError(f"Dataset has only {len(numeric)} usable numeric variables.")
-    details = getattr(bunch, "details", None) or {}
+        raise ValueError(
+            f"Dataset has only {len(numeric)} usable numeric variables."
+        )
+
     return X.loc[:, numeric], y, {
         "dataset_id": int(dataset_id),
-        "dataset_name": str(details.get("name", "OpenML")),
+        "dataset_name": str(dataset.name),
         "rows": int(len(X)),
         "numeric_features": int(len(numeric)),
         "target_classes": classes,
     }
+
+
+def _load_dataset(dataset_id: int) -> tuple[pd.DataFrame, np.ndarray, dict]:
+    try:
+        return _load_dataset_once(dataset_id)
+    except Exception as first:
+        cache_file = _openml_cache_file(dataset_id)
+        if not cache_file.exists():
+            raise
+        try:
+            cache_file.unlink()
+        except OSError as cleanup_error:
+            raise first from cleanup_error
+        return _load_dataset_once(dataset_id)
 
 
 def _fit_encoder(
