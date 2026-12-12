@@ -163,6 +163,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         numeric_binning: str = "optimal",
         prebin_count: int = 64,
         bin_complexity_penalty: float = 0.0002,
+        optimal_screening_threshold: float = 0.01,
+        optimal_min_bin_fraction: float = 0.01,
+        optimal_min_events: int = 5,
+        optimal_min_nonevents: int = 5,
         smoothing: float | str = "auto",
         cv: int = 5,
         optimization: str = "auto",
@@ -199,6 +203,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.numeric_binning = numeric_binning
         self.prebin_count = prebin_count
         self.bin_complexity_penalty = bin_complexity_penalty
+        self.optimal_screening_threshold = optimal_screening_threshold
+        self.optimal_min_bin_fraction = optimal_min_bin_fraction
+        self.optimal_min_events = optimal_min_events
+        self.optimal_min_nonevents = optimal_min_nonevents
         self.smoothing = smoothing
         self.cv = cv
         self.optimization = optimization
@@ -313,6 +321,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             numeric_binning=self.numeric_binning,
             prebin_count=self.prebin_count,
             bin_complexity_penalty=self.bin_complexity_penalty,
+            optimal_screening_threshold=self.optimal_screening_threshold,
+            optimal_min_bin_fraction=self.optimal_min_bin_fraction,
+            optimal_min_events=self.optimal_min_events,
+            optimal_min_nonevents=self.optimal_min_nonevents,
             smoothing=self.smoothing,
             cv=self.cv,
             optimization=self.optimization,

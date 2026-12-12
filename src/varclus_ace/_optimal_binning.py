@@ -257,6 +257,9 @@ def fit_binary_optimal_woe(
     bin_penalty,
     prebin_count,
     has_missing,
+    min_bin_fraction=0.01,
+    min_events=5,
+    min_nonevents=5,
     mode="woe",
     output_rows=None,
 ):
@@ -272,6 +275,9 @@ def fit_binary_optimal_woe(
     n_rows = max(len(y), 1)
     n_folds = int(fold_ids.max() + 1)
     candidate_bin_counts = sorted({max(2, int(v)) for v in candidate_bin_counts})
+    min_bin_fraction = float(min_bin_fraction)
+    min_events = int(min_events)
+    min_nonevents = int(min_nonevents)
 
     fold_candidates = {bins: [] for bins in candidate_bin_counts}
     fold_prebins: list[int] = []
@@ -325,6 +331,17 @@ def fit_binary_optimal_woe(
             ).astype(np.float64)
             valid_total = np.bincount(valid_codes, minlength=n_bins).astype(np.float64)
             valid_nonevent = valid_total - valid_event
+            finite_n_bins = int(n_bins - int(train_missing is not None))
+            finite_total = train_total[:finite_n_bins]
+            finite_event = train_event[:finite_n_bins]
+            finite_nonevent = train_nonevent[:finite_n_bins]
+            minimum_count = max(1.0, min_bin_fraction * float(train_mask.sum()))
+            if (
+                np.any(finite_total < minimum_count)
+                or np.any(finite_event < min_events)
+                or np.any(finite_nonevent < min_nonevents)
+            ):
+                continue
             fold_candidates[requested].append(
                 {
                     "fold": fold,
@@ -511,4 +528,7 @@ def fit_binary_optimal_woe(
         "fold_prebins_min": int(min(fold_prebins)) if fold_prebins else 0,
         "fold_prebins_max": int(max(fold_prebins)) if fold_prebins else 0,
         "candidate_bins": tuple(candidate_bin_counts),
+        "min_bin_fraction": float(min_bin_fraction),
+        "min_events": int(min_events),
+        "min_nonevents": int(min_nonevents),
     }

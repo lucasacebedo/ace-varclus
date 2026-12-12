@@ -92,6 +92,10 @@ class _FitMixin:
             "numeric_binning": self.numeric_binning,
             "prebin_count": int(self.prebin_count),
             "bin_complexity_penalty": float(self.bin_complexity_penalty),
+            "optimal_screening_threshold": float(self.optimal_screening_threshold),
+            "optimal_min_bin_fraction": float(self.optimal_min_bin_fraction),
+            "optimal_min_events": int(self.optimal_min_events),
+            "optimal_min_nonevents": int(self.optimal_min_nonevents),
             "requested_mode": self.requested_mode_,
             "fallback_reason": self.fallback_reason_,
             "optimization": self.optimization_,
@@ -270,6 +274,36 @@ class _FitMixin:
                 and finite.size > 1
                 and float(np.min(finite)) != float(np.max(finite))
             )
+            screened = None
+            if use_optimal and self.optimal_screening_threshold > 0:
+                screening_bins = min(8, max(2, int(round(np.log2(max(finite.size, 2))))))
+                codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(
+                    values,
+                    screening_bins,
+                    finite=finite,
+                )
+                screen_state, screen_oof, _ = self._fit_codes(
+                    codes,
+                    actual_bins,
+                    name,
+                    kind,
+                    y,
+                    fold_ids,
+                    target,
+                    edges=edges,
+                    category_to_bin=None,
+                    missing_bin_index=missing_bin_index,
+                    output_rows=output_rows if return_oof else None,
+                )
+                if float(screen_state.quality) < float(self.optimal_screening_threshold):
+                    if screen_state.diagnostics is not None:
+                        screen_state.diagnostics["binning_method"] = "quantile_screened"
+                        screen_state.diagnostics["optimal_screened"] = True
+                        screen_state.diagnostics["screening_threshold"] = float(
+                            self.optimal_screening_threshold
+                        )
+                    screened = (screen_state, screen_oof)
+                    use_optimal = False
             if use_optimal:
                 candidate_bins = self._optimal_candidate_bin_counts_from_finite(finite)
                 prebin_target = max(
@@ -286,6 +320,9 @@ class _FitMixin:
                     self.bin_complexity_penalty,
                     prebin_target,
                     bool((~np.isfinite(values)).any()),
+                    min_bin_fraction=self.optimal_min_bin_fraction,
+                    min_events=self.optimal_min_events,
+                    min_nonevents=self.optimal_min_nonevents,
                     mode="woe" if self.mode_ == "woe" else "target",
                     output_rows=output_rows if return_oof else None,
                 )
@@ -337,9 +374,18 @@ class _FitMixin:
                         "selection_loss": float(
                             result["selection_loss"]
                         ),
+                        "optimal_screened": False,
+                        "screening_threshold": float(self.optimal_screening_threshold),
+                        "min_bin_fraction": float(result["min_bin_fraction"]),
+                        "min_events": int(result["min_events"]),
+                        "min_nonevents": int(result["min_nonevents"]),
                     },
                 )
                 oof = np.asarray(result["oof"], dtype=np.float64)
+                if oof.ndim == 1:
+                    oof = oof[:, None]
+            elif screened is not None:
+                state, oof = screened
                 if oof.ndim == 1:
                     oof = oof[:, None]
             else:

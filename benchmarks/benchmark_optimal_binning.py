@@ -410,7 +410,7 @@ def main() -> int:
             ].to_string(index=False)
         )
 
-    for feature in top_features:
+    for feature in [name for name in top_features if name not in set(continuous_features)]:
         print(f"\n--- {feature}: RAW -> optimal bins -> WOE ---")
         print(
             top_bins.loc[top_bins["feature"] == feature,
