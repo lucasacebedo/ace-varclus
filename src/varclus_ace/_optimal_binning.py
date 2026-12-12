@@ -183,3 +183,262 @@ def optimal_merge_path(
 
     output.sort(key=lambda candidate: candidate.n_bins)
     return output
+
+def _assign_edges(values, edges, has_missing):
+    values = np.asarray(values, dtype=np.float64)
+    codes = np.searchsorted(edges, values, side="right").astype(np.int32)
+    missing_index = len(edges) + 1 if has_missing else None
+    missing = ~np.isfinite(values)
+    if missing.any():
+        if missing_index is None:
+            codes[missing] = -1
+        else:
+            codes[missing] = missing_index
+    return codes, missing_index
+
+
+def _logit(value):
+    value = np.clip(value, np.finfo(np.float64).eps, 1.0 - np.finfo(np.float64).eps)
+    return np.log(value / (1.0 - value))
+
+
+def fit_binary_optimal_woe(
+    values,
+    y,
+    fold_ids,
+    base_codes,
+    base_edges,
+    base_n_bins,
+    missing_bin_index,
+    candidate_bin_counts,
+    alphas,
+    woe_clip,
+    bin_penalty,
+    mode="woe",
+    output_rows=None,
+):
+    """Fit leakage-resistant supervised cuts and WOE/target maps.
+
+    Base quantile prebins are target-free. Every validation fold gets cuts
+    learned only from the complementary training folds. Candidate complexity
+    is selected by OOF log-loss plus a small final-bin penalty.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    y = np.asarray(y, dtype=np.int8)
+    fold_ids = np.asarray(fold_ids, dtype=np.int32)
+    has_missing = missing_bin_index is not None
+    n_rows = max(len(y), 1)
+    n_folds = int(fold_ids.max() + 1)
+    candidate_bin_counts = sorted({max(2, int(v)) for v in candidate_bin_counts})
+
+    fold_candidates = {bins: [] for bins in candidate_bin_counts}
+    for fold in range(n_folds):
+        train_mask = fold_ids != fold
+        valid_mask = ~train_mask
+        path = optimal_merge_path(
+            np.asarray(base_codes[train_mask], dtype=np.int32),
+            np.asarray(base_edges, dtype=np.float64),
+            int(base_n_bins),
+            missing_bin_index,
+            y[train_mask],
+            "binary",
+            candidate_bin_counts,
+        )
+        by_finite_bins = {
+            int(candidate.n_bins - int(candidate.missing_bin_index is not None)): candidate
+            for candidate in path
+        }
+        for requested in candidate_bin_counts:
+            if requested not in by_finite_bins:
+                continue
+            candidate = by_finite_bins[requested]
+            train_codes, train_missing = _assign_edges(
+                values[train_mask], candidate.edges, has_missing
+            )
+            valid_codes, _ = _assign_edges(
+                values[valid_mask], candidate.edges, has_missing
+            )
+            n_bins = len(candidate.edges) + 1 + int(train_missing is not None)
+            train_event = np.bincount(
+                train_codes, weights=y[train_mask], minlength=n_bins
+            ).astype(np.float64)
+            train_total = np.bincount(train_codes, minlength=n_bins).astype(np.float64)
+            train_nonevent = train_total - train_event
+            valid_event = np.bincount(
+                valid_codes, weights=y[valid_mask], minlength=n_bins
+            ).astype(np.float64)
+            valid_total = np.bincount(valid_codes, minlength=n_bins).astype(np.float64)
+            valid_nonevent = valid_total - valid_event
+            fold_candidates[requested].append(
+                {
+                    "fold": fold,
+                    "valid_mask": valid_mask,
+                    "valid_codes": valid_codes,
+                    "edges": candidate.edges,
+                    "train_event": train_event,
+                    "train_nonevent": train_nonevent,
+                    "train_total": train_total,
+                    "valid_event": valid_event,
+                    "valid_nonevent": valid_nonevent,
+                    "n_bins": n_bins,
+                }
+            )
+
+    best = None
+    eps = np.finfo(np.float64).eps
+    for requested in candidate_bin_counts:
+        parts = fold_candidates.get(requested, [])
+        if len(parts) != n_folds:
+            continue
+        for alpha in alphas:
+            total_loss = 0.0
+            total_baseline = 0.0
+            for part in parts:
+                train_event = part["train_event"]
+                train_nonevent = part["train_nonevent"]
+                train_total = part["train_total"]
+                total_event = float(train_event.sum())
+                total_nonevent = float(train_nonevent.sum())
+                total_train = total_event + total_nonevent
+                prior = (total_event + alpha) / (total_train + 2.0 * alpha)
+                prior_clip = float(np.clip(prior, eps, 1.0 - eps))
+                if mode == "target":
+                    mapping = (train_event + alpha * prior) / (train_total + alpha)
+                    probability = np.clip(mapping, eps, 1.0 - eps)
+                else:
+                    event_dist = (train_event + alpha) / (
+                        total_event + alpha * part["n_bins"]
+                    )
+                    nonevent_dist = (train_nonevent + alpha) / (
+                        total_nonevent + alpha * part["n_bins"]
+                    )
+                    mapping = np.clip(
+                        np.log(event_dist / nonevent_dist), -woe_clip, woe_clip
+                    )
+                    mapping = np.where(train_total > 0, mapping, 0.0)
+                    probability = 1.0 / (
+                        1.0 + np.exp(-np.clip(_logit(prior_clip) + mapping, -35.0, 35.0))
+                    )
+                probability = np.clip(probability, eps, 1.0 - eps)
+                total_loss += -float(
+                    np.sum(
+                        part["valid_event"] * np.log(probability)
+                        + part["valid_nonevent"] * np.log(1.0 - probability)
+                    )
+                )
+                total_baseline += -float(
+                    np.sum(
+                        part["valid_event"] * np.log(prior_clip)
+                        + part["valid_nonevent"] * np.log(1.0 - prior_clip)
+                    )
+                )
+            loss = total_loss / n_rows
+            baseline_loss = total_baseline / n_rows
+            selection_loss = loss + float(bin_penalty) * requested
+            quality = max(0.0, 1.0 - loss / max(baseline_loss, eps))
+            candidate_score = {
+                "finite_bins": requested,
+                "alpha": float(alpha),
+                "loss": float(loss),
+                "baseline_loss": float(baseline_loss),
+                "selection_loss": float(selection_loss),
+                "quality": float(quality),
+            }
+            if best is None or candidate_score["selection_loss"] < best["selection_loss"]:
+                best = candidate_score
+
+    if best is None:
+        raise RuntimeError("Optimal binning could not build a complete OOF candidate.")
+
+    chosen_bins = int(best["finite_bins"])
+    chosen_alpha = float(best["alpha"])
+    oof = np.zeros(len(y), dtype=np.float64)
+    for part in fold_candidates[chosen_bins]:
+        train_event = part["train_event"]
+        train_nonevent = part["train_nonevent"]
+        train_total = part["train_total"]
+        total_event = float(train_event.sum())
+        total_nonevent = float(train_nonevent.sum())
+        prior = (total_event + chosen_alpha) / (
+            total_event + total_nonevent + 2.0 * chosen_alpha
+        )
+        if mode == "target":
+            mapping = (train_event + chosen_alpha * prior) / (train_total + chosen_alpha)
+        else:
+            event_dist = (train_event + chosen_alpha) / (
+                total_event + chosen_alpha * part["n_bins"]
+            )
+            nonevent_dist = (train_nonevent + chosen_alpha) / (
+                total_nonevent + chosen_alpha * part["n_bins"]
+            )
+            mapping = np.clip(
+                np.log(event_dist / nonevent_dist), -woe_clip, woe_clip
+            )
+            mapping = np.where(train_total > 0, mapping, 0.0)
+        rows = np.flatnonzero(part["valid_mask"])
+        oof[rows] = mapping[part["valid_codes"]]
+
+    final_path = optimal_merge_path(
+        np.asarray(base_codes, dtype=np.int32),
+        np.asarray(base_edges, dtype=np.float64),
+        int(base_n_bins),
+        missing_bin_index,
+        y,
+        "binary",
+        [chosen_bins],
+    )
+    final = final_path[0]
+    final_codes, final_missing = _assign_edges(values, final.edges, has_missing)
+    final_n_bins = len(final.edges) + 1 + int(final_missing is not None)
+    full_event = np.bincount(final_codes, weights=y, minlength=final_n_bins).astype(np.float64)
+    full_total = np.bincount(final_codes, minlength=final_n_bins).astype(np.float64)
+    full_nonevent = full_total - full_event
+    total_event = float(full_event.sum())
+    total_nonevent = float(full_nonevent.sum())
+    global_prior = (total_event + chosen_alpha) / (
+        total_event + total_nonevent + 2.0 * chosen_alpha
+    )
+    information_value = 0.0
+    if mode == "target":
+        full_map = (full_event + chosen_alpha * global_prior) / (full_total + chosen_alpha)
+        unknown = np.asarray([global_prior], dtype=np.float64)
+    else:
+        event_dist = (full_event + chosen_alpha) / (
+            total_event + chosen_alpha * final_n_bins
+        )
+        nonevent_dist = (full_nonevent + chosen_alpha) / (
+            total_nonevent + chosen_alpha * final_n_bins
+        )
+        full_map = np.clip(
+            np.log(event_dist / nonevent_dist), -woe_clip, woe_clip
+        )
+        full_map = np.where(full_total > 0, full_map, 0.0)
+        information_value = max(
+            float(np.sum((event_dist - nonevent_dist) * full_map)), 0.0
+        )
+        unknown = np.asarray([0.0], dtype=np.float64)
+
+    rows = (
+        np.arange(len(y), dtype=np.int64)
+        if output_rows is None
+        else np.asarray(output_rows, dtype=np.int64)
+    )
+    return {
+        "edges": np.asarray(final.edges, dtype=np.float64),
+        "missing_bin_index": final_missing,
+        "n_bins": int(final_n_bins),
+        "alpha": chosen_alpha,
+        "full_encoding": np.asarray(full_map, dtype=np.float64),
+        "unknown_encoding": unknown,
+        "oof": oof[rows],
+        "loss": float(best["loss"]),
+        "baseline_loss": float(best["baseline_loss"]),
+        "selection_loss": float(best["selection_loss"]),
+        "quality": float(best["quality"]),
+        "information_value": float(information_value),
+        "prebins": int(base_n_bins - int(missing_bin_index is not None)),
+        "merge_steps": int(
+            base_n_bins - int(missing_bin_index is not None) - chosen_bins
+        ),
+        "candidate_bins": tuple(candidate_bin_counts),
+    }
