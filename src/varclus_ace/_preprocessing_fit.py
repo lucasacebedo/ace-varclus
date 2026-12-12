@@ -276,37 +276,16 @@ class _FitMixin:
                     int(self.prebin_count),
                     max(candidate_bins, default=2),
                 )
-                (
-                    base_codes,
-                    base_edges,
-                    base_n_bins,
-                    base_missing_bin,
-                ) = self._make_numeric_codes(
-                    values,
-                    prebin_target,
-                    finite=finite,
-                )
-                finite_prebins = int(
-                    base_n_bins - int(base_missing_bin is not None)
-                )
-                candidate_bins = sorted(
-                    {
-                        max(2, min(int(value), finite_prebins))
-                        for value in candidate_bins
-                    }
-                )
                 result = fit_binary_optimal_woe(
                     values,
                     y,
                     fold_ids,
-                    base_codes,
-                    base_edges,
-                    base_n_bins,
-                    base_missing_bin,
                     candidate_bins,
                     self._candidate_smoothing(),
                     self.woe_clip,
                     self.bin_complexity_penalty,
+                    prebin_target,
+                    bool((~np.isfinite(values)).any()),
                     mode="woe" if self.mode_ == "woe" else "target",
                     output_rows=output_rows if return_oof else None,
                 )
@@ -345,6 +324,12 @@ class _FitMixin:
                         "binning_method": "optimal_merge_oof",
                         "prebins": int(result["prebins"]),
                         "merge_steps": int(result["merge_steps"]),
+                        "fold_prebins_min": int(
+                            result["fold_prebins_min"]
+                        ),
+                        "fold_prebins_max": int(
+                            result["fold_prebins_max"]
+                        ),
                         "candidate_bins": tuple(
                             int(value)
                             for value in result["candidate_bins"]

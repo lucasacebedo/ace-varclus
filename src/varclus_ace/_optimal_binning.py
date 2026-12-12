@@ -184,6 +184,51 @@ def optimal_merge_path(
     output.sort(key=lambda candidate: candidate.n_bins)
     return output
 
+def _quantile_prebins(values, target_bins, has_missing):
+    values = np.asarray(values, dtype=np.float64)
+    finite_mask = np.isfinite(values)
+    finite = values[finite_mask]
+    if finite.size == 0:
+        codes = np.full(len(values), -1, dtype=np.int32)
+        missing_index = 0 if has_missing else None
+        if has_missing:
+            codes[:] = 0
+        return codes, np.asarray([], dtype=np.float64), int(has_missing), missing_index
+
+    if float(np.min(finite)) == float(np.max(finite)):
+        edges = np.asarray([], dtype=np.float64)
+    else:
+        probabilities = np.linspace(
+            0.0,
+            1.0,
+            max(2, int(target_bins)) + 1,
+            dtype=np.float64,
+        )[1:-1]
+        edges = np.unique(
+            np.quantile(
+                finite,
+                probabilities,
+                method="linear",
+            )
+        ).astype(np.float64, copy=False)
+
+    codes = np.searchsorted(edges, values, side="right").astype(np.int32)
+    finite_bins = len(edges) + 1
+    missing_index = finite_bins if has_missing else None
+    missing = ~finite_mask
+    if missing.any():
+        if missing_index is None:
+            codes[missing] = -1
+        else:
+            codes[missing] = missing_index
+    return (
+        codes,
+        edges,
+        finite_bins + int(missing_index is not None),
+        missing_index,
+    )
+
+
 def _assign_edges(values, edges, has_missing):
     values = np.asarray(values, dtype=np.float64)
     codes = np.searchsorted(edges, values, side="right").astype(np.int32)
@@ -206,14 +251,12 @@ def fit_binary_optimal_woe(
     values,
     y,
     fold_ids,
-    base_codes,
-    base_edges,
-    base_n_bins,
-    missing_bin_index,
     candidate_bin_counts,
     alphas,
     woe_clip,
     bin_penalty,
+    prebin_count,
+    has_missing,
     mode="woe",
     output_rows=None,
 ):
@@ -226,20 +269,33 @@ def fit_binary_optimal_woe(
     values = np.asarray(values, dtype=np.float64)
     y = np.asarray(y, dtype=np.int8)
     fold_ids = np.asarray(fold_ids, dtype=np.int32)
-    has_missing = missing_bin_index is not None
     n_rows = max(len(y), 1)
     n_folds = int(fold_ids.max() + 1)
     candidate_bin_counts = sorted({max(2, int(v)) for v in candidate_bin_counts})
 
     fold_candidates = {bins: [] for bins in candidate_bin_counts}
+    fold_prebins: list[int] = []
     for fold in range(n_folds):
         train_mask = fold_ids != fold
         valid_mask = ~train_mask
+        (
+            fold_base_codes,
+            fold_base_edges,
+            fold_base_n_bins,
+            fold_missing_bin,
+        ) = _quantile_prebins(
+            values[train_mask],
+            prebin_count,
+            has_missing,
+        )
+        fold_prebins.append(
+            int(fold_base_n_bins - int(fold_missing_bin is not None))
+        )
         path = optimal_merge_path(
-            np.asarray(base_codes[train_mask], dtype=np.int32),
-            np.asarray(base_edges, dtype=np.float64),
-            int(base_n_bins),
-            missing_bin_index,
+            fold_base_codes,
+            fold_base_edges,
+            fold_base_n_bins,
+            fold_missing_bin,
             y[train_mask],
             "binary",
             candidate_bin_counts,
@@ -378,11 +434,25 @@ def fit_binary_optimal_woe(
         rows = np.flatnonzero(part["valid_mask"])
         oof[rows] = mapping[part["valid_codes"]]
 
+    (
+        final_base_codes,
+        final_base_edges,
+        final_base_n_bins,
+        final_missing_base,
+    ) = _quantile_prebins(
+        values,
+        prebin_count,
+        has_missing,
+    )
+    final_prebins = int(
+        final_base_n_bins - int(final_missing_base is not None)
+    )
+    chosen_bins = min(chosen_bins, final_prebins)
     final_path = optimal_merge_path(
-        np.asarray(base_codes, dtype=np.int32),
-        np.asarray(base_edges, dtype=np.float64),
-        int(base_n_bins),
-        missing_bin_index,
+        final_base_codes,
+        final_base_edges,
+        final_base_n_bins,
+        final_missing_base,
         y,
         "binary",
         [chosen_bins],
@@ -436,9 +506,9 @@ def fit_binary_optimal_woe(
         "selection_loss": float(best["selection_loss"]),
         "quality": float(best["quality"]),
         "information_value": float(information_value),
-        "prebins": int(base_n_bins - int(missing_bin_index is not None)),
-        "merge_steps": int(
-            base_n_bins - int(missing_bin_index is not None) - chosen_bins
-        ),
+        "prebins": int(final_prebins),
+        "merge_steps": int(final_prebins - chosen_bins),
+        "fold_prebins_min": int(min(fold_prebins)) if fold_prebins else 0,
+        "fold_prebins_max": int(max(fold_prebins)) if fold_prebins else 0,
         "candidate_bins": tuple(candidate_bin_counts),
     }
