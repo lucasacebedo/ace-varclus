@@ -28,27 +28,28 @@ def _encode_binary_target(y: pd.Series) -> tuple[np.ndarray, list[str]]:
     return encoded.astype(np.int8, copy=False), [str(value) for value in classes]
 
 
-def _openml_cache_file(dataset_id: int) -> Path:
-    return (
-        Path.home()
-        / ".openml"
-        / "org"
-        / "openml"
-        / "www"
-        / "datasets"
-        / str(dataset_id)
-        / f"dataset_{dataset_id}.pq"
-    )
-
-
 def _load_dataset_once(
     dataset_id: int,
+    *,
+    force_refresh: bool = False,
+    skip_parquet: bool = False,
 ) -> tuple[pd.DataFrame, np.ndarray, dict]:
-    dataset = openml.datasets.get_dataset(
-        int(dataset_id),
-        download_data=True,
-        download_qualities=False,
-    )
+    previous_skip = os.environ.get("OPENML_SKIP_PARQUET")
+    if skip_parquet:
+        os.environ["OPENML_SKIP_PARQUET"] = "true"
+    try:
+        dataset = openml.datasets.get_dataset(
+            int(dataset_id),
+            download_data=True,
+            download_qualities=False,
+            force_refresh_cache=force_refresh,
+        )
+    finally:
+        if skip_parquet:
+            if previous_skip is None:
+                os.environ.pop("OPENML_SKIP_PARQUET", None)
+            else:
+                os.environ["OPENML_SKIP_PARQUET"] = previous_skip
     target = dataset.default_target_attribute
     if not target:
         raise ValueError("Dataset has no default target.")
@@ -85,21 +86,26 @@ def _load_dataset_once(
         "rows": int(len(X)),
         "numeric_features": int(len(numeric)),
         "target_classes": classes,
+        "openml_load_mode": (
+            "arff_fallback"
+            if skip_parquet
+            else "default"
+        ),
     }
 
 
 def _load_dataset(dataset_id: int) -> tuple[pd.DataFrame, np.ndarray, dict]:
     try:
         return _load_dataset_once(dataset_id)
-    except Exception as first:
-        cache_file = _openml_cache_file(dataset_id)
-        if not cache_file.exists():
-            raise
-        try:
-            cache_file.unlink()
-        except OSError as cleanup_error:
-            raise first from cleanup_error
-        return _load_dataset_once(dataset_id)
+    except Exception:
+        # Some OpenML datasets expose a server-side parquet object that is
+        # corrupt or not actually parquet. Force-refresh the whole dataset
+        # cache and use the canonical ARFF representation on retry.
+        return _load_dataset_once(
+            dataset_id,
+            force_refresh=True,
+            skip_parquet=True,
+        )
 
 
 def _fit_encoder(
