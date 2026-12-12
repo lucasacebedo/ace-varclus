@@ -160,6 +160,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         *,
         encoding: str = "auto",
         max_bins: int | str = "auto",
+        numeric_binning: str = "optimal",
+        prebin_count: int = 64,
+        bin_complexity_penalty: float = 0.0002,
         smoothing: float | str = "auto",
         cv: int = 5,
         optimization: str = "auto",
@@ -193,6 +196,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     ) -> None:
         self.encoding = encoding
         self.max_bins = max_bins
+        self.numeric_binning = numeric_binning
+        self.prebin_count = prebin_count
+        self.bin_complexity_penalty = bin_complexity_penalty
         self.smoothing = smoothing
         self.cv = cv
         self.optimization = optimization
@@ -293,6 +299,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.preprocessor_ = MixedDataEncoder(
             encoding=self.encoding,
             max_bins=self.max_bins,
+            numeric_binning=self.numeric_binning,
+            prebin_count=self.prebin_count,
+            bin_complexity_penalty=self.bin_complexity_penalty,
             smoothing=self.smoothing,
             cv=self.cv,
             optimization=self.optimization,
