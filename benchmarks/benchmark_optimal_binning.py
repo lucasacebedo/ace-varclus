@@ -226,6 +226,14 @@ def main() -> int:
     )
 
     comparison = _comparison(legacy_diag, optimal_diag)
+    raw_unique_values = {
+        str(column): int(pd.Series(X[column]).nunique(dropna=True))
+        for column in X.columns
+    }
+    comparison["raw_unique_values"] = (
+        comparison["feature"].astype(str).map(raw_unique_values)
+    )
+
     top = (
         comparison.sort_values(
             ["optimal_oof_predictive_gain", "delta_oof_gain"],
@@ -236,12 +244,52 @@ def main() -> int:
     )
     top_features = top["feature"].astype(str).tolist()
 
+    continuous_pool = comparison.loc[
+        (pd.to_numeric(
+            comparison["raw_unique_values"],
+            errors="coerce",
+        ) >= 100)
+        & (
+            pd.to_numeric(
+                comparison["optimal_prebins"],
+                errors="coerce",
+            ) >= 16
+        )
+    ].copy()
+    if len(continuous_pool) < int(args.top):
+        continuous_pool = comparison.loc[
+            pd.to_numeric(
+                comparison["raw_unique_values"],
+                errors="coerce",
+            ) >= 30
+        ].copy()
+
+    continuous_top = (
+        continuous_pool.sort_values(
+            [
+                "optimal_oof_predictive_gain",
+                "delta_oof_gain",
+                "raw_unique_values",
+            ],
+            ascending=[False, False, False],
+        )
+        .head(int(args.top))
+        .copy()
+    )
+    continuous_features = (
+        continuous_top["feature"].astype(str).tolist()
+    )
+
+    example_features = list(
+        dict.fromkeys(top_features + continuous_features)
+    )
+
     bin_tables = []
-    for feature in top_features:
+    for feature in example_features:
         table = optimal.binning_table(X, y, feature)
         bin_tables.append(table)
     top_bins = pd.concat(bin_tables, ignore_index=True) if bin_tables else pd.DataFrame()
-    raw_examples = _raw_examples(X, optimal, top_features)
+    raw_examples = _raw_examples(X, optimal, example_features)
 
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     output_dir = args.output_dir or (
@@ -251,8 +299,34 @@ def main() -> int:
 
     comparison.to_csv(output_dir / "comparison.csv", index=False)
     top.to_csv(output_dir / "top5_variable_overview.csv", index=False)
-    top_bins.to_csv(output_dir / "top5_bins.csv", index=False)
-    raw_examples.to_csv(output_dir / "top5_raw_to_woe.csv", index=False)
+    continuous_top.to_csv(
+        output_dir / "top5_continuous_overview.csv",
+        index=False,
+    )
+    top_bins.loc[
+        top_bins["feature"].isin(top_features)
+    ].to_csv(
+        output_dir / "top5_bins.csv",
+        index=False,
+    )
+    raw_examples.loc[
+        raw_examples["feature"].isin(top_features)
+    ].to_csv(
+        output_dir / "top5_raw_to_woe.csv",
+        index=False,
+    )
+    top_bins.loc[
+        top_bins["feature"].isin(continuous_features)
+    ].to_csv(
+        output_dir / "top5_continuous_bins.csv",
+        index=False,
+    )
+    raw_examples.loc[
+        raw_examples["feature"].isin(continuous_features)
+    ].to_csv(
+        output_dir / "top5_continuous_raw_to_woe.csv",
+        index=False,
+    )
 
     summary = {
         **info,
@@ -271,6 +345,7 @@ def main() -> int:
             pd.to_numeric(comparison["delta_oof_gain"], errors="coerce").median()
         ),
         "top_features": top_features,
+        "top_continuous_features": continuous_features,
     }
     (output_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, default=str),
@@ -279,9 +354,10 @@ def main() -> int:
 
     print("\n=== Optimal binning benchmark ===")
     print(json.dumps(summary, indent=2, default=str))
-    print("\n=== Top 5 variables ===")
+    print("\n=== Top 5 variables by predictive strength ===")
     columns = [
         "feature",
+        "raw_unique_values",
         "legacy_n_bins",
         "optimal_prebins",
         "optimal_n_bins",
@@ -292,6 +368,39 @@ def main() -> int:
         "optimal_information_value",
     ]
     print(top.loc[:, [c for c in columns if c in top.columns]].to_string(index=False))
+
+    print("\n=== Top 5 high-cardinality continuous variables ===")
+    print(
+        continuous_top.loc[
+            :,
+            [c for c in columns if c in continuous_top.columns],
+        ].to_string(index=False)
+    )
+
+    for feature in continuous_features:
+        print(
+            f"\n--- CONTINUOUS {feature}: "
+            "RAW -> optimal bins -> WOE ---"
+        )
+        print(
+            top_bins.loc[
+                top_bins["feature"] == feature,
+                [
+                    "interval",
+                    "count",
+                    "events",
+                    "event_rate",
+                    "encoded_value",
+                ],
+            ].to_string(index=False)
+        )
+        print("\nRaw representative values:")
+        print(
+            raw_examples.loc[
+                raw_examples["feature"] == feature,
+                ["raw_quantile", "raw_value", "interval", "woe"],
+            ].to_string(index=False)
+        )
 
     for feature in top_features:
         print(f"\n--- {feature}: RAW -> optimal bins -> WOE ---")
