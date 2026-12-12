@@ -138,3 +138,116 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
                 data.update(state.diagnostics)
             rows.append(data)
         return pd.DataFrame(rows)
+
+
+    def binning_table(
+        self,
+        X: Any,
+        y: Any,
+        feature: str | int,
+    ) -> pd.DataFrame:
+        """Return fitted numeric-bin statistics for a binary target."""
+        check_is_fitted(self, 'feature_states_')
+        validate_data(self, X, reset=False, skip_check_array=True)
+        frame = self._to_frame(X, fitting=False)
+
+        if isinstance(feature, (int, np.integer)):
+            feature_name = str(self.feature_names_in_[int(feature)])
+        else:
+            feature_name = str(feature)
+
+        states = {str(state.name): state for state in self.feature_states_}
+        if feature_name not in states:
+            raise KeyError(f"Unknown fitted feature: {feature_name!r}")
+        state = states[feature_name]
+        if state.kind not in {'numerical', 'datetime'}:
+            raise TypeError('binning_table is available for numerical/datetime features.')
+
+        target = self._prepare_target(y, len(frame))
+        if target['target_type'] != 'binary':
+            raise ValueError('binning_table currently requires a binary target.')
+        target_values = np.asarray(target['values'], dtype=np.int8)
+
+        values = self._numeric_values(frame[feature_name], state.kind)
+        edges = (
+            np.asarray(state.edges, dtype=np.float64)
+            if state.edges is not None
+            else np.asarray([], dtype=np.float64)
+        )
+        codes = np.searchsorted(edges, values, side='right').astype(np.int32)
+        missing = ~np.isfinite(values)
+        if missing.any():
+            if state.missing_bin_index is None:
+                codes[missing] = -1
+            else:
+                codes[missing] = int(state.missing_bin_index)
+
+        encoding = np.asarray(state.full_encoding, dtype=np.float64)
+        finite_bins = len(edges) + 1
+        rows: list[dict[str, Any]] = []
+
+        for bin_index in range(finite_bins):
+            mask = codes == bin_index
+            count = int(mask.sum())
+            events = int(target_values[mask].sum())
+            lower = float('-inf') if bin_index == 0 else float(edges[bin_index - 1])
+            upper = float('inf') if bin_index == len(edges) else float(edges[bin_index])
+            rows.append(
+                {
+                    'feature': feature_name,
+                    'bin': int(bin_index),
+                    'interval': f"[{lower:.6g}, {upper:.6g})",
+                    'lower': lower,
+                    'upper': upper,
+                    'count': count,
+                    'events': events,
+                    'event_rate': float(events / count) if count else np.nan,
+                    'encoded_value': (
+                        float(encoding[bin_index])
+                        if bin_index < len(encoding)
+                        else np.nan
+                    ),
+                    'mode': state.mode,
+                }
+            )
+
+        if state.missing_bin_index is not None:
+            bin_index = int(state.missing_bin_index)
+            mask = codes == bin_index
+            count = int(mask.sum())
+            events = int(target_values[mask].sum())
+            rows.append(
+                {
+                    'feature': feature_name,
+                    'bin': bin_index,
+                    'interval': 'MISSING',
+                    'lower': np.nan,
+                    'upper': np.nan,
+                    'count': count,
+                    'events': events,
+                    'event_rate': float(events / count) if count else np.nan,
+                    'encoded_value': (
+                        float(encoding[bin_index])
+                        if bin_index < len(encoding)
+                        else np.nan
+                    ),
+                    'mode': state.mode,
+                }
+            )
+
+        table = pd.DataFrame(rows)
+        if state.diagnostics:
+            for key in (
+                'binning_method',
+                'prebins',
+                'merge_steps',
+                'oof_loss',
+                'oof_baseline_loss',
+                'oof_predictive_gain',
+                'information_value',
+                'selection_loss',
+            ):
+                if key in state.diagnostics:
+                    table[key] = state.diagnostics[key]
+        table['smoothing'] = float(state.smoothing)
+        return table
