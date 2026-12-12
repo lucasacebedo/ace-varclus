@@ -22,9 +22,12 @@ class MixedDataEncoder(_FitMixin, _SupervisedMixin, _CommonMixin, TransformerMix
     means, and calls without ``y`` use robust/frequency encodings.
     """
 
-    def __init__(self, *, encoding: str='auto', max_bins: int | str='auto', max_categories: int=256, min_category_count: int=2, rare_category_fraction: float=0.005, smoothing: float | str='auto', cv: int=5, optimization: str='auto', tuning_sample_size: int=50000, categorical_features: list[str | int] | None=None, numerical_features: list[str | int] | None=None, integer_as_categorical: bool | str='auto', add_missing_indicators: bool | str='auto', positive_label: Any | None=None, woe_clip: float=8.0, n_jobs: int | None=None, random_state: int | None=42, output_dtype: str | np.dtype='float32') -> None:
+    def __init__(self, *, encoding: str='auto', max_bins: int | str='auto', numeric_binning: str='optimal', prebin_count: int=64, bin_complexity_penalty: float=0.0002, max_categories: int=256, min_category_count: int=2, rare_category_fraction: float=0.005, smoothing: float | str='auto', cv: int=5, optimization: str='auto', tuning_sample_size: int=50000, categorical_features: list[str | int] | None=None, numerical_features: list[str | int] | None=None, integer_as_categorical: bool | str='auto', add_missing_indicators: bool | str='auto', positive_label: Any | None=None, woe_clip: float=8.0, n_jobs: int | None=None, random_state: int | None=42, output_dtype: str | np.dtype='float32') -> None:
         self.encoding = encoding
         self.max_bins = max_bins
+        self.numeric_binning = numeric_binning
+        self.prebin_count = prebin_count
+        self.bin_complexity_penalty = bin_complexity_penalty
         self.max_categories = max_categories
         self.min_category_count = min_category_count
         self.rare_category_fraction = rare_category_fraction

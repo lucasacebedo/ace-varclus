@@ -194,6 +194,25 @@ class _CommonMixin:
         candidates.append(heuristic)
         return sorted({max(2, value) for value in candidates})
 
+    def _optimal_candidate_bin_counts_from_finite(
+        self,
+        finite: np.ndarray,
+    ) -> list[int]:
+        if finite.size == 0:
+            return [1]
+        if float(np.min(finite)) == float(np.max(finite)):
+            return [1]
+        if isinstance(self.max_bins, (int, np.integer)):
+            return [max(2, int(self.max_bins))]
+        heuristic = max(4, min(20, int(round(np.log2(max(finite.size, 2))))))
+        if self.optimization_ == 'fast':
+            candidates = [4, 8, 12, 16, heuristic]
+        elif self.optimization_ == 'balanced':
+            candidates = [3, 4, 6, 8, 12, 16, 20, heuristic]
+        else:
+            candidates = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, heuristic]
+        upper = max(2, min(int(self.prebin_count), int(finite.size)))
+        return sorted({max(2, min(int(value), upper)) for value in candidates})
     def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
         finite = values[np.isfinite(values)]
         return self._candidate_bin_counts_from_finite(finite)
@@ -464,6 +483,12 @@ class _CommonMixin:
     def _validate_params(self) -> None:
         if self.encoding not in {'auto', 'woe', 'target', 'target_mean', 'multiclass_woe', 'unsupervised'}:
             raise ValueError('Unsupported encoding mode.')
+        if self.numeric_binning not in {'optimal', 'quantile'}:
+            raise ValueError("numeric_binning must be 'optimal' or 'quantile'.")
+        if not isinstance(self.prebin_count, (int, np.integer)) or self.prebin_count < 4:
+            raise ValueError('prebin_count must be an integer of at least 4.')
+        if not isinstance(self.bin_complexity_penalty, (int, float)) or self.bin_complexity_penalty < 0:
+            raise ValueError('bin_complexity_penalty must be non-negative.')
         if not (isinstance(self.max_bins, (int, np.integer)) or self.max_bins == 'auto'):
             raise ValueError("max_bins must be an integer or 'auto'.")
         if isinstance(self.max_bins, (int, np.integer)) and self.max_bins < 2:
