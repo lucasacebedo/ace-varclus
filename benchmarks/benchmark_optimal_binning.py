@@ -37,6 +37,7 @@ def _load_dataset_once(
     previous_skip = os.environ.get("OPENML_SKIP_PARQUET")
     if skip_parquet:
         os.environ["OPENML_SKIP_PARQUET"] = "true"
+
     try:
         dataset = openml.datasets.get_dataset(
             int(dataset_id),
@@ -44,20 +45,21 @@ def _load_dataset_once(
             download_qualities=False,
             force_refresh_cache=force_refresh,
         )
+        target = dataset.default_target_attribute
+        if not target:
+            raise ValueError("Dataset has no default target.")
+
+        X, y_raw, _, _ = dataset.get_data(
+            target=str(target),
+            dataset_format="dataframe",
+        )
     finally:
         if skip_parquet:
             if previous_skip is None:
                 os.environ.pop("OPENML_SKIP_PARQUET", None)
             else:
                 os.environ["OPENML_SKIP_PARQUET"] = previous_skip
-    target = dataset.default_target_attribute
-    if not target:
-        raise ValueError("Dataset has no default target.")
 
-    X, y_raw, _, _ = dataset.get_data(
-        target=str(target),
-        dataset_format="dataframe",
-    )
     X = pd.DataFrame(X).reset_index(drop=True)
     X.columns = [str(column) for column in X.columns]
     y_raw = pd.Series(y_raw).reset_index(drop=True)
