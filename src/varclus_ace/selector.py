@@ -291,6 +291,17 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         check_is_fitted(self, "feature_diagnostics_")
         return self.feature_diagnostics_.copy()
 
+
+    def binning_table(
+        self,
+        X: Any,
+        y: Any,
+        feature: str | int,
+    ) -> pd.DataFrame:
+        """Return the fitted numeric binning table used by preprocessing."""
+        check_is_fitted(self, "preprocessor_")
+        return self.preprocessor_.binning_table(X, y, feature)
+
     def _fit_internal(self, X: Any, y: Any | None, *, return_training_output: bool) -> Any:
         total_started = time.perf_counter()
         self._validate_params()
