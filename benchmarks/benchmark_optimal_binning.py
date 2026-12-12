@@ -38,9 +38,10 @@ def _load_dataset(dataset_id: int) -> tuple[pd.DataFrame, np.ndarray, dict]:
             numeric.append(column)
     if len(numeric) < 5:
         raise ValueError(f"Dataset has only {len(numeric)} usable numeric variables.")
+    details = getattr(bunch, "details", None) or {}
     return X.loc[:, numeric], y, {
         "dataset_id": int(dataset_id),
-        "dataset_name": str(getattr(bunch, "details", {}).get("name", "OpenML")),
+        "dataset_name": str(details.get("name", "OpenML")),
         "rows": int(len(X)),
         "numeric_features": int(len(numeric)),
         "target_classes": classes,
