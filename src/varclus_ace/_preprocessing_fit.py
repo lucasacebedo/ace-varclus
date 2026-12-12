@@ -10,6 +10,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.utils.validation import validate_data
 
+from ._optimal_binning import fit_binary_optimal_woe
 from ._preprocessing_types import _EPS, _MISSING, _FeatureState
 
 
@@ -88,6 +89,9 @@ class _FitMixin:
         )
         self.best_params_ = {
             "mode": self.mode_,
+            "numeric_binning": self.numeric_binning,
+            "prebin_count": int(self.prebin_count),
+            "bin_complexity_penalty": float(self.bin_complexity_penalty),
             "requested_mode": self.requested_mode_,
             "fallback_reason": self.fallback_reason_,
             "optimization": self.optimization_,
@@ -260,32 +264,130 @@ class _FitMixin:
                 finite_mask=finite_mask,
                 finite=finite,
             )
-            candidate_bins = self._candidate_bin_counts_from_finite(finite)
-            best: tuple[float, _FeatureState, np.ndarray] | None = None
-            for n_bins in candidate_bins:
-                codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(
+            use_optimal = (
+                self.numeric_binning == "optimal"
+                and target["target_type"] == "binary"
+                and finite.size > 1
+                and float(np.min(finite)) != float(np.max(finite))
+            )
+            if use_optimal:
+                candidate_bins = self._optimal_candidate_bin_counts_from_finite(finite)
+                prebin_target = max(
+                    int(self.prebin_count),
+                    max(candidate_bins, default=2),
+                )
+                (
+                    base_codes,
+                    base_edges,
+                    base_n_bins,
+                    base_missing_bin,
+                ) = self._make_numeric_codes(
                     values,
-                    n_bins,
+                    prebin_target,
                     finite=finite,
                 )
-                state, oof, objective = self._fit_codes(
-                    codes,
-                    actual_bins,
-                    name,
-                    kind,
+                finite_prebins = int(
+                    base_n_bins - int(base_missing_bin is not None)
+                )
+                candidate_bins = sorted(
+                    {
+                        max(2, min(int(value), finite_prebins))
+                        for value in candidate_bins
+                    }
+                )
+                result = fit_binary_optimal_woe(
+                    values,
                     y,
                     fold_ids,
-                    target,
-                    edges=edges,
-                    category_to_bin=None,
-                    missing_bin_index=missing_bin_index,
+                    base_codes,
+                    base_edges,
+                    base_n_bins,
+                    base_missing_bin,
+                    candidate_bins,
+                    self._candidate_smoothing(),
+                    self.woe_clip,
+                    self.bin_complexity_penalty,
+                    mode="woe" if self.mode_ == "woe" else "target",
                     output_rows=output_rows if return_oof else None,
                 )
-                objective += 0.0002 * actual_bins
-                if best is None or objective < best[0]:
-                    best = (objective, state, oof)
-            assert best is not None
-            state, oof = best[1], best[2]
+                mode = "woe" if self.mode_ == "woe" else "target"
+                state = _FeatureState(
+                    name=name,
+                    kind=kind,
+                    mode=mode,
+                    n_bins=int(result["n_bins"]),
+                    output_names=(f"{name}__{mode}",),
+                    quality=float(result["quality"]),
+                    smoothing=float(result["alpha"]),
+                    edges=np.asarray(result["edges"], dtype=np.float64),
+                    category_to_bin=None,
+                    full_encoding=np.asarray(
+                        result["full_encoding"],
+                        dtype=np.float64,
+                    ),
+                    unknown_encoding=np.asarray(
+                        result["unknown_encoding"],
+                        dtype=np.float64,
+                    ),
+                    missing_bin_index=result["missing_bin_index"],
+                    diagnostics={
+                        "oof_loss": float(result["loss"]),
+                        "oof_baseline_loss": float(
+                            result["baseline_loss"]
+                        ),
+                        "oof_predictive_gain": float(result["quality"]),
+                        "information_value": float(
+                            result["information_value"]
+                        ),
+                        "missing_bin": bool(
+                            result["missing_bin_index"] is not None
+                        ),
+                        "binning_method": "optimal_merge_oof",
+                        "prebins": int(result["prebins"]),
+                        "merge_steps": int(result["merge_steps"]),
+                        "candidate_bins": tuple(
+                            int(value)
+                            for value in result["candidate_bins"]
+                        ),
+                        "selection_loss": float(
+                            result["selection_loss"]
+                        ),
+                    },
+                )
+                oof = np.asarray(result["oof"], dtype=np.float64)
+                if oof.ndim == 1:
+                    oof = oof[:, None]
+            else:
+                candidate_bins = self._candidate_bin_counts_from_finite(finite)
+                best: tuple[float, _FeatureState, np.ndarray] | None = None
+                for n_bins in candidate_bins:
+                    codes, edges, actual_bins, missing_bin_index = (
+                        self._make_numeric_codes(
+                            values,
+                            n_bins,
+                            finite=finite,
+                        )
+                    )
+                    state, oof, objective = self._fit_codes(
+                        codes,
+                        actual_bins,
+                        name,
+                        kind,
+                        y,
+                        fold_ids,
+                        target,
+                        edges=edges,
+                        category_to_bin=None,
+                        missing_bin_index=missing_bin_index,
+                        output_rows=output_rows if return_oof else None,
+                    )
+                    objective += self.bin_complexity_penalty * actual_bins
+                    if state.diagnostics is not None:
+                        state.diagnostics["binning_method"] = "quantile"
+                    if best is None or objective < best[0]:
+                        best = (objective, state, oof)
+                assert best is not None
+                state, oof = best[1], best[2]
         else:
             fast = self._try_fast_categorical_codes(series)
             if fast is None:
