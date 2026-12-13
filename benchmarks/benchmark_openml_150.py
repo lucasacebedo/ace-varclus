@@ -237,7 +237,12 @@ def evaluate_task(
     fast_features: int,
 ) -> dict:
     started_total = time.perf_counter()
-    task = openml.tasks.get_task(spec["task_id"], download_data=True)
+    task = openml.tasks.get_task(
+        spec["task_id"],
+        download_splits=True,
+        download_data=True,
+        download_qualities=False,
+    )
     X, y = task.get_X_and_y(dataset_format="dataframe")
     if not isinstance(X, pd.DataFrame):
         X = pd.DataFrame(X)
