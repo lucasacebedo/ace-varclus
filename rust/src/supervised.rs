@@ -306,8 +306,8 @@ pub fn fit_regression_codes(
         let mut baseline_sse = 0.0;
 
         for fold in 0..n_folds {
-            let mut train_count_total = 0.0;
-            let mut train_sum_total = 0.0;
+            let mut train_count_total: f64 = 0.0;
+            let mut train_sum_total: f64 = 0.0;
             for bin in 0..n_bins {
                 let offset = fold * n_bins + bin;
                 train_count_total += full_count[bin] - fold_count[offset];
