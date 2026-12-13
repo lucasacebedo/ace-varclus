@@ -440,6 +440,8 @@ fn optimal_binary_woe<'py>(
     dict.set_item("baseline_loss", result.baseline_loss)?;
     dict.set_item("selection_loss", result.selection_loss)?;
     dict.set_item("quality", result.quality)?;
+    dict.set_item("oof_auc", result.oof_auc)?;
+    dict.set_item("oof_gini", 2.0 * result.oof_auc - 1.0)?;
     dict.set_item("information_value", result.information_value)?;
     dict.set_item("prebins", result.prebins)?;
     dict.set_item("merge_steps", result.merge_steps)?;

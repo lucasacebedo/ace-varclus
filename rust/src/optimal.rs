@@ -26,6 +26,7 @@ pub struct NativeOptimalOutput {
     pub baseline_loss: f64,
     pub selection_loss: f64,
     pub quality: f64,
+    pub oof_auc: f64,
     pub information_value: f64,
     pub prebins: usize,
     pub merge_steps: usize,
@@ -115,6 +116,7 @@ struct Best {
     baseline_loss: f64,
     selection_loss: f64,
     quality: f64,
+    oof_auc: f64,
     trend: Trend,
 }
 
@@ -564,6 +566,7 @@ fn score_candidate(
     let eps = f64::EPSILON;
     let mut total_loss = 0.0;
     let mut total_baseline = 0.0;
+    let mut ranking_bins: Vec<(f64, f64, f64)> = Vec::new();
 
     for fold in folds {
         let part = find_candidate(fold, finite_bins, trend)?;
@@ -575,18 +578,26 @@ fn score_candidate(
         let prior_logit = logit(prior);
 
         for bin in 0..part.n_bins {
-            let probability = if mode_target {
-                ((part.train_event[bin] + alpha * prior) / (part.train_total[bin] + alpha))
-                    .clamp(eps, 1.0 - eps)
+            let (ranking_score, probability) = if mode_target {
+                let value =
+                    (part.train_event[bin] + alpha * prior) / (part.train_total[bin] + alpha);
+                (value, value.clamp(eps, 1.0 - eps))
             } else {
                 let pe = (part.train_event[bin] + alpha)
                     / (total_event + alpha * part.n_bins as f64);
                 let pn = (part.train_nonevent[bin] + alpha)
                     / (total_nonevent + alpha * part.n_bins as f64);
                 let woe = (pe / pn).ln().clamp(-woe_clip, woe_clip);
-                (1.0 / (1.0 + (-(prior_logit + woe).clamp(-35.0, 35.0)).exp()))
-                    .clamp(eps, 1.0 - eps)
+                let probability = (1.0
+                    / (1.0 + (-(prior_logit + woe).clamp(-35.0, 35.0)).exp()))
+                .clamp(eps, 1.0 - eps);
+                (woe, probability)
             };
+            ranking_bins.push((
+                ranking_score,
+                part.valid_event[bin],
+                part.valid_nonevent[bin],
+            ));
             total_loss -= part.valid_event[bin] * probability.ln()
                 + part.valid_nonevent[bin] * (1.0 - probability).ln();
             total_baseline -= part.valid_event[bin] * prior.ln()
@@ -599,6 +610,33 @@ fn score_candidate(
     let baseline_loss = total_baseline / rows;
     let selection_loss = loss + bin_penalty * finite_bins as f64;
     let quality = (1.0 - loss / baseline_loss.max(eps)).max(0.0);
+
+    ranking_bins.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let total_event: f64 = ranking_bins.iter().map(|row| row.1).sum();
+    let total_nonevent: f64 = ranking_bins.iter().map(|row| row.2).sum();
+    let mut cumulative_nonevent = 0.0;
+    let mut concordant = 0.0;
+    let mut index = 0usize;
+    while index < ranking_bins.len() {
+        let score = ranking_bins[index].0;
+        let mut tied_event = 0.0;
+        let mut tied_nonevent = 0.0;
+        while index < ranking_bins.len() && ranking_bins[index].0 == score {
+            tied_event += ranking_bins[index].1;
+            tied_nonevent += ranking_bins[index].2;
+            index += 1;
+        }
+        concordant +=
+            tied_event * (cumulative_nonevent + 0.5 * tied_nonevent);
+        cumulative_nonevent += tied_nonevent;
+    }
+    let raw_auc = if total_event > 0.0 && total_nonevent > 0.0 {
+        concordant / (total_event * total_nonevent)
+    } else {
+        0.5
+    };
+    let oof_auc = raw_auc.max(1.0 - raw_auc);
+
     Some(Best {
         finite_bins,
         alpha,
@@ -606,6 +644,7 @@ fn score_candidate(
         baseline_loss,
         selection_loss,
         quality,
+        oof_auc,
         trend,
     })
 }
@@ -751,10 +790,21 @@ fn fit_impl(
                 ) else {
                     continue;
                 };
-                if best
-                    .as_ref()
-                    .is_none_or(|current| score.selection_loss < current.selection_loss)
-                {
+                let replace = match best.as_ref() {
+                    None => true,
+                    Some(current) => {
+                        let calibration_tolerance =
+                            (current.baseline_loss * 0.0005).max(1e-5);
+                        score.selection_loss
+                            < current.selection_loss - calibration_tolerance
+                            || (
+                                (score.selection_loss - current.selection_loss).abs()
+                                    <= calibration_tolerance
+                                    && score.oof_auc > current.oof_auc
+                            )
+                    }
+                };
+                if replace {
                     best = Some(score);
                 }
             }
@@ -897,6 +947,7 @@ fn fit_impl(
         baseline_loss: best.baseline_loss,
         selection_loss: best.selection_loss,
         quality: best.quality,
+        oof_auc: best.oof_auc,
         information_value,
         prebins: final_prebins,
         merge_steps: final_prebins.saturating_sub(finite_bins),

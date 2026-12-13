@@ -388,6 +388,8 @@ class _FitMixin:
                             result["baseline_loss"]
                         ),
                         "oof_predictive_gain": float(result["quality"]),
+                        "oof_auc": float(result.get("oof_auc", np.nan)),
+                        "oof_gini": float(result.get("oof_gini", np.nan)),
                         "information_value": float(
                             result["information_value"]
                         ),
