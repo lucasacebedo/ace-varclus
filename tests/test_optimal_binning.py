@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 from varclus_ace import MixedDataEncoder, VarClusACE
+from varclus_ace._backend import native_available
 
 
 def _binary_signal(n=2400, seed=20261212):
@@ -32,6 +33,11 @@ def test_optimal_binning_is_default_and_cross_fitted():
     assert row["merge_steps"] > 0
     assert row["oof_loss"] < row["oof_baseline_loss"]
     assert np.isfinite(transformed).all()
+    if native_available():
+        assert row["binning_engine"] == "rust_native_oof"
+        assert np.isfinite(row["oof_auc"])
+        assert np.isfinite(row["oof_gini"])
+        assert 0.5 <= row["oof_auc"] <= 1.0
 
 
 def test_legacy_quantile_binning_remains_available():
