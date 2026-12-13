@@ -82,8 +82,26 @@ def _eligible_metadata(frame: pd.DataFrame) -> pd.DataFrame:
 
 def _cc18_binary_ids() -> list[int]:
     suite = openml.study.get_suite(CC18_SUITE_ID)
+    raw_ids = getattr(suite, "data", None)
+    if not raw_ids:
+        raw_ids = getattr(suite, "data_ids", None)
+    if not raw_ids:
+        raw_ids = []
+        for task_id in getattr(suite, "tasks", []) or []:
+            try:
+                task = openml.tasks.get_task(
+                    int(task_id),
+                    download_data=False,
+                    download_splits=False,
+                )
+                dataset_id = getattr(task, "dataset_id", None)
+                if dataset_id is not None:
+                    raw_ids.append(int(dataset_id))
+            except Exception:
+                continue
+
     ids: list[int] = []
-    for dataset_id in suite.data_ids:
+    for dataset_id in raw_ids:
         try:
             dataset = openml.datasets.get_dataset(
                 int(dataset_id),
