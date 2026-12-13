@@ -9,6 +9,11 @@
 - Preserved training-only fold statistics, smoothing, missing handling, minimum-bin/event/non-event guardrails, and non-failing fallback semantics.
 - Added a reproducible 150-dataset real-data classification benchmark built from OpenML-CC18, the 2025 classification suite, and AutoML Benchmark classification tasks with dataset de-duplication.
 - Added real-data head-to-head checks against fastbinning on comparable binary numerical features, plus the existing 1M-row microbenchmark as a performance gate.
+- Moved fit-time categorical counting, deterministic ranking, rare pooling, and row assignment to Rust.
+- Moved the VARCLUS spectral partition search to Rust: symmetric eigendecomposition, quartimax initialization, second-eigenvalue/proportion split decisions, and fast/balanced/exact reassignment refinement.
+- Moved expanded multiclass feature collapse to a reusable Rust projector and keeps the single-column binary/regression path as zero-copy identity.
+- Moved predictive-complementarity residual state, candidate scoring, and sequential orthogonal residual updates to Rust.
+- Python remains the scikit-learn/pandas integration, diagnostics, and audited reference fallback; performance-critical numerical work executes in the native core when the extension is installed.
 
 ## 0.5.0a2 - 2026-12-12
 

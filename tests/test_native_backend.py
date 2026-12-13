@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import varclus_ace._backend as backend_mod
+import varclus_ace._native as native_mod
 from varclus_ace import VarClusACE, gpu_info, native_available, native_version
 from varclus_ace.clustering import cluster_variables
 
@@ -179,3 +180,46 @@ def test_python_correlation_of_zero_rows_is_identity():
 
     assert decision.actual == "python"
     np.testing.assert_array_equal(corr, np.eye(5))
+
+
+
+def test_native_collapse_projector_reuses_training_axis():
+    rng = np.random.default_rng(20261213)
+    encoded = np.ascontiguousarray(rng.normal(size=(240, 4)), dtype=np.float64)
+    encoded[:, 1] = 0.8 * encoded[:, 0] + 0.2 * encoded[:, 1]
+    encoded[:, 3] = 0.7 * encoded[:, 2] + 0.3 * encoded[:, 3]
+    groups = np.asarray([0, 0, 1, 1], dtype=np.int64)
+
+    projector, fitted = native_mod.fit_collapse_projector(encoded, groups, 2)
+    transformed = projector.transform(encoded)
+
+    assert fitted.shape == (240, 2)
+    assert transformed.shape == (240, 2)
+    assert np.isfinite(fitted).all()
+    np.testing.assert_allclose(transformed, fitted, rtol=1e-12, atol=1e-12)
+
+
+def test_native_incremental_residual_scores_and_updates():
+    rng = np.random.default_rng(20261213)
+    matrix = np.ascontiguousarray(rng.normal(size=(400, 6)), dtype=np.float64)
+    target = np.ascontiguousarray(
+        (matrix[:, 0] + 0.4 * matrix[:, 1] > 0).astype(np.float64)
+    )
+    rows = list(range(matrix.shape[0]))
+    features = list(range(matrix.shape[1]))
+
+    state = native_mod.prepare_incremental_residual(
+        matrix,
+        target,
+        rows,
+        features,
+    )
+    before = np.asarray(state.scores(features), dtype=np.float64)
+    state.update(0)
+    after = np.asarray(state.scores(features), dtype=np.float64)
+
+    assert before.shape == (6,)
+    assert after.shape == (6,)
+    assert np.isfinite(before).all()
+    assert np.isfinite(after).all()
+    assert after[0] <= before[0] + 1e-12
