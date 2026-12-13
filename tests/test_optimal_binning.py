@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from varclus_ace import MixedDataEncoder, VarClusACE
+from varclus_ace import MixedDataEncoder, VarClusACE, native_available
 
 
 def _binary_signal(n=2400, seed=20261212):
@@ -161,8 +161,9 @@ def test_native_optimal_binning_is_used_and_monotonic_when_available():
     transformed = encoder.fit_transform(X, y)
     diagnostics = encoder.feature_diagnostics().set_index("feature")
     row = diagnostics.loc["x"]
-    if bool(row.get("native_optimal_binning", False)):
-        assert row["binning_method"] == "optimal_merge_oof"
+    if native_available():
+        assert bool(row.get("native_optimal_binning", False))
+        assert row["binning_method"] in {"optimal_merge_oof", "native_screened"}
         assert bool(row["monotonic"])
         assert row["monotonic_trend"] in {"increasing", "decreasing"}
         assert np.isfinite(transformed).all()
