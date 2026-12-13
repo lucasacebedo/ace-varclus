@@ -40,15 +40,25 @@ def collect_tasks(limit: int) -> list[dict]:
     seen_datasets: set[int] = set()
     for suite_id, suite_name in SUITES:
         suite = openml.study.get_suite(suite_id)
-        tasks = list(suite.tasks)
-        data_ids = list(suite.data_ids)
-        if len(tasks) != len(data_ids):
-            raise RuntimeError(
-                f"Suite {suite_id} returned {len(tasks)} tasks and "
-                f"{len(data_ids)} dataset ids"
-            )
-        for task_id, dataset_id in zip(tasks, data_ids, strict=True):
-            dataset_id = int(dataset_id)
+        task_ids = [int(value) for value in suite.tasks]
+        task_objects = openml.tasks.get_tasks(
+            task_ids,
+            download_data=False,
+            download_qualities=False,
+        )
+        for task in task_objects:
+            task_id_value = getattr(task, "id", None)
+            if task_id_value is None:
+                task_id_value = getattr(task, "task_id", None)
+            dataset_id_value = getattr(task, "dataset_id", None)
+            if dataset_id_value is None:
+                dataset_id_value = getattr(task, "data_set_id", None)
+            if task_id_value is None or dataset_id_value is None:
+                raise RuntimeError(
+                    f"OpenML task metadata missing ids in suite {suite_id}"
+                )
+            task_id = int(task_id_value)
+            dataset_id = int(dataset_id_value)
             if dataset_id in seen_datasets:
                 continue
             seen_datasets.add(dataset_id)
@@ -56,7 +66,7 @@ def collect_tasks(limit: int) -> list[dict]:
                 {
                     "suite_id": int(suite_id),
                     "suite": suite_name,
-                    "task_id": int(task_id),
+                    "task_id": task_id,
                     "dataset_id": dataset_id,
                 }
             )
