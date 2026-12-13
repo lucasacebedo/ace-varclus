@@ -418,15 +418,16 @@ def test_structural_cluster_diagnostics_are_exposed():
     np.testing.assert_allclose(np.diag(inter), 1.0, atol=1e-12)
 
 
-def test_auto_quality_preserves_sas_refinement_for_normal_widths():
+def test_auto_quality_prioritizes_interactive_runtime_for_large_or_wide_data():
     selector = VarClusACE()
-    assert selector._resolve_quality(40, 1_000_000) == "exact"
-    assert selector._resolve_quality(240, 1_000_000) == "balanced"
+    assert selector._resolve_quality(40, 1_000_000) == "fast"
+    assert selector._resolve_quality(240, 1_000_000) == "fast"
+    assert selector._resolve_quality(40, 10_000) == "balanced"
     assert selector._resolve_quality(1500, 10_000) == "fast"
 
 
 
-def test_default_selection_does_not_reinject_global_predictive_guardrail():
+def test_default_selection_preserves_global_predictive_guardrail():
     rng = np.random.default_rng(20261210)
     n = 5000
     latent = rng.normal(size=n)
@@ -444,11 +445,11 @@ def test_default_selection_does_not_reinject_global_predictive_guardrail():
     selector = VarClusACE(random_state=7)
     selector.fit(X, y)
 
-    assert selector.predictive_guardrail is False
-    assert len(selector.predictive_guardrail_features_) == 0
-    assert len(selector.selected_feature_indices_) <= (
-        len(selector.cluster_model_.clusters) + 1
+    assert selector.predictive_guardrail is True
+    assert set(selector.predictive_guardrail_features_).issubset(
+        set(selector.selected_feature_indices_)
     )
+    assert len(selector.selected_feature_indices_) >= len(selector.cluster_model_.clusters)
 
 
 def test_predictive_guardrail_remains_explicitly_available():
