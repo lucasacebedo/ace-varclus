@@ -81,6 +81,7 @@ impl Group {
 #[derive(Clone, Debug)]
 struct Partition {
     edges: Vec<f64>,
+    groups: Vec<(usize, usize)>,
     finite_bins: usize,
     trend: Trend,
 }
@@ -300,6 +301,7 @@ fn candidate_partitions(
             ) {
                 output.push(Partition {
                     edges: partition_edges(base_edges, &groups),
+                    groups: groups.iter().map(|group| (group.start, group.end)).collect(),
                     finite_bins: groups.len(),
                     trend,
                 });
@@ -310,6 +312,26 @@ fn candidate_partitions(
 }
 
 type Stats = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
+
+fn collapse_stats(
+    base_event: &[f64],
+    base_total: &[f64],
+    groups: &[(usize, usize)],
+    has_missing: bool,
+) -> (Vec<f64>, Vec<f64>) {
+    let mut event = Vec::with_capacity(groups.len() + usize::from(has_missing));
+    let mut total = Vec::with_capacity(groups.len() + usize::from(has_missing));
+    for &(start, end) in groups {
+        event.push(base_event[start..=end].iter().sum());
+        total.push(base_total[start..=end].iter().sum());
+    }
+    if has_missing {
+        let missing = base_event.len() - 1;
+        event.push(base_event[missing]);
+        total.push(base_total[missing]);
+    }
+    (event, total)
+}
 
 fn aggregate_fold(
     values: &[f64],
@@ -366,7 +388,7 @@ fn fold_build(
         .collect();
     let base_edges = quantile_edges(&training_sorted, prebin_count.max(2));
     let prebins = base_edges.len() + 1;
-    let (base_event, base_total, _, _) =
+    let (base_event, base_total, base_valid_event, base_valid_total) =
         aggregate_fold(values, y, fold_ids, fold, &base_edges, has_missing);
     let finite_event = &base_event[..prebins];
     let finite_total = &base_total[..prebins];
@@ -382,8 +404,18 @@ fn fold_build(
     let mut candidates = Vec::new();
 
     for partition in partitions {
-        let (train_event, train_total, valid_event, valid_total) =
-            aggregate_fold(values, y, fold_ids, fold, &partition.edges, has_missing);
+        let (train_event, train_total) = collapse_stats(
+            &base_event,
+            &base_total,
+            &partition.groups,
+            has_missing,
+        );
+        let (valid_event, valid_total) = collapse_stats(
+            &base_valid_event,
+            &base_valid_total,
+            &partition.groups,
+            has_missing,
+        );
         let finite_bins = partition.finite_bins;
         let stable = (0..finite_bins).all(|bin| {
             let total = train_total[bin];
@@ -654,7 +686,8 @@ fn fit_impl(
         None => return Err("native optimal binning could not build a complete OOF candidate".to_string()),
     };
 
-    let mut oof = vec![0.0; values.len()];
+    let mut fold_states: Vec<(Vec<f64>, Vec<f64>, usize)> =
+        Vec::with_capacity(n_folds);
     for fold_index in 0..n_folds {
         let part = find_candidate(&folds[fold_index], best.finite_bins, best.trend)
             .ok_or_else(|| "chosen candidate missing from a fold".to_string())?;
@@ -666,20 +699,21 @@ fn fit_impl(
             woe_clip,
             mode_target,
         );
-        let missing_bin = part.finite_bins;
-        for row in 0..values.len() {
-            if fold_ids[row] != fold_index as i32 {
-                continue;
-            }
-            let code = if values[row].is_finite() {
-                bin_right(&part.edges, values[row])
-            } else if has_missing {
-                missing_bin
-            } else {
-                continue;
-            };
-            oof[row] = map[code];
-        }
+        fold_states.push((part.edges.clone(), map, part.finite_bins));
+    }
+
+    let mut oof = vec![0.0; values.len()];
+    for row in 0..values.len() {
+        let fold = fold_ids[row] as usize;
+        let (edges, map, finite_bins) = &fold_states[fold];
+        let code = if values[row].is_finite() {
+            bin_right(edges, values[row])
+        } else if has_missing {
+            *finite_bins
+        } else {
+            continue;
+        };
+        oof[row] = map[code];
     }
 
     let final_sorted: Vec<f64> = sorted_finite_indices
