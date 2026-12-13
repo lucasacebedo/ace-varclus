@@ -40,7 +40,7 @@ def collect_tasks(limit: int) -> list[dict]:
     listing = openml.tasks.list_tasks(
         task_type=TaskType.SUPERVISED_CLASSIFICATION,
         status="active",
-        size=100_000,
+        size=10_000,
     )
     if listing.empty:
         raise RuntimeError("OpenML returned no active classification tasks.")
