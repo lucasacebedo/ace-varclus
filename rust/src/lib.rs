@@ -1,6 +1,7 @@
 mod binning;
 mod categorical;
 mod cpu;
+mod encoding;
 mod gpu;
 mod optimal;
 
@@ -10,6 +11,79 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+
+
+fn output_rows_to_usize(
+    rows: Option<PyReadonlyArray1<'_, i64>>,
+    length: usize,
+) -> PyResult<Option<Vec<usize>>> {
+    let Some(rows) = rows else {
+        return Ok(None);
+    };
+    let raw = rows.as_slice()?;
+    let mut converted = Vec::with_capacity(raw.len());
+    for &row in raw {
+        if row < 0 {
+            return Err(PyValueError::new_err(
+                "output_rows cannot contain negative indices",
+            ));
+        }
+        let index = usize::try_from(row)
+            .map_err(|_| PyValueError::new_err("output_rows index overflow"))?;
+        if index >= length {
+            return Err(PyValueError::new_err(
+                "output_rows contains an out-of-range index",
+            ));
+        }
+        converted.push(index);
+    }
+    Ok(Some(converted))
+}
+
+fn encoding_to_dict<'py>(
+    py: Python<'py>,
+    result: encoding::EncodingOutput,
+) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    if result.full_cols == 1 {
+        dict.set_item("full_encoding", result.full.into_pyarray(py))?;
+    } else {
+        let array = numpy::ndarray::Array2::from_shape_vec(
+            (result.full_rows, result.full_cols),
+            result.full,
+        )
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+        dict.set_item("full_encoding", array.into_pyarray(py))?;
+    }
+    dict.set_item("unknown_encoding", result.unknown.into_pyarray(py))?;
+    if result.oof_cols == 1 {
+        dict.set_item("oof", result.oof.into_pyarray(py))?;
+    } else {
+        let rows = result.oof.len() / result.oof_cols;
+        let array = numpy::ndarray::Array2::from_shape_vec(
+            (rows, result.oof_cols),
+            result.oof,
+        )
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+        dict.set_item("oof", array.into_pyarray(py))?;
+    }
+    dict.set_item("alpha", result.alpha)?;
+    dict.set_item("loss", result.loss)?;
+    dict.set_item("selection_loss", result.selection_loss)?;
+    dict.set_item("baseline_loss", result.baseline_loss)?;
+    dict.set_item("quality", result.quality)?;
+    if let Some(value) = result.information_value {
+        dict.set_item("information_value", value)?;
+    }
+    if let Some(value) = result.mutual_information {
+        dict.set_item("mutual_information", value)?;
+    }
+    if let Some(value) = result.raw_loss {
+        dict.set_item("raw_loss", value)?;
+    }
+    dict.set_item("engine", "rust_native_codes")?;
+    Ok(dict)
+}
 
 type NumericBinResult<'py> = PyResult<(
     Bound<'py, PyArray1<i32>>,
@@ -99,6 +173,132 @@ fn assign_categorical_codes<'py>(
     categorical::assign_codes(py, values, categories, rare_token)
 }
 
+
+
+#[pyfunction]
+#[pyo3(signature = (
+    codes,
+    n_bins,
+    y,
+    fold_ids,
+    alphas,
+    woe_clip,
+    target_mode=false,
+    output_rows=None
+))]
+#[allow(clippy::too_many_arguments)]
+fn encode_binary_codes<'py>(
+    py: Python<'py>,
+    codes: PyReadonlyArray1<'py, i32>,
+    n_bins: usize,
+    y: PyReadonlyArray1<'py, i8>,
+    fold_ids: PyReadonlyArray1<'py, i32>,
+    alphas: Vec<f64>,
+    woe_clip: f64,
+    target_mode: bool,
+    output_rows: Option<PyReadonlyArray1<'py, i64>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let owned_codes = codes.as_slice()?.to_vec();
+    let owned_y = y.as_slice()?.to_vec();
+    let owned_folds = fold_ids.as_slice()?.to_vec();
+    let rows = output_rows_to_usize(output_rows, owned_codes.len())?;
+    let result = py
+        .detach(|| {
+            encoding::encode_binary(
+                &owned_codes,
+                n_bins,
+                &owned_y,
+                &owned_folds,
+                &alphas,
+                woe_clip,
+                target_mode,
+                rows.as_deref(),
+            )
+        })
+        .map_err(PyRuntimeError::new_err)?;
+    encoding_to_dict(py, result)
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    codes,
+    n_bins,
+    y,
+    fold_ids,
+    n_classes,
+    alphas,
+    woe_clip,
+    output_rows=None
+))]
+#[allow(clippy::too_many_arguments)]
+fn encode_multiclass_codes<'py>(
+    py: Python<'py>,
+    codes: PyReadonlyArray1<'py, i32>,
+    n_bins: usize,
+    y: PyReadonlyArray1<'py, i32>,
+    fold_ids: PyReadonlyArray1<'py, i32>,
+    n_classes: usize,
+    alphas: Vec<f64>,
+    woe_clip: f64,
+    output_rows: Option<PyReadonlyArray1<'py, i64>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let owned_codes = codes.as_slice()?.to_vec();
+    let owned_y = y.as_slice()?.to_vec();
+    let owned_folds = fold_ids.as_slice()?.to_vec();
+    let rows = output_rows_to_usize(output_rows, owned_codes.len())?;
+    let result = py
+        .detach(|| {
+            encoding::encode_multiclass(
+                &owned_codes,
+                n_bins,
+                &owned_y,
+                &owned_folds,
+                n_classes,
+                &alphas,
+                woe_clip,
+                rows.as_deref(),
+            )
+        })
+        .map_err(PyRuntimeError::new_err)?;
+    encoding_to_dict(py, result)
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    codes,
+    n_bins,
+    y,
+    fold_ids,
+    alphas,
+    output_rows=None
+))]
+fn encode_regression_codes<'py>(
+    py: Python<'py>,
+    codes: PyReadonlyArray1<'py, i32>,
+    n_bins: usize,
+    y: PyReadonlyArray1<'py, f64>,
+    fold_ids: PyReadonlyArray1<'py, i32>,
+    alphas: Vec<f64>,
+    output_rows: Option<PyReadonlyArray1<'py, i64>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let owned_codes = codes.as_slice()?.to_vec();
+    let owned_y = y.as_slice()?.to_vec();
+    let owned_folds = fold_ids.as_slice()?.to_vec();
+    let rows = output_rows_to_usize(output_rows, owned_codes.len())?;
+    let result = py
+        .detach(|| {
+            encoding::encode_regression(
+                &owned_codes,
+                n_bins,
+                &owned_y,
+                &owned_folds,
+                &alphas,
+                rows.as_deref(),
+            )
+        })
+        .map_err(PyRuntimeError::new_err)?;
+    encoding_to_dict(py, result)
+}
 
 #[pyfunction]
 #[pyo3(signature = (
@@ -236,6 +436,9 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(numeric_bin_codes, module)?)?;
     module.add_function(wrap_pyfunction!(assign_categorical_codes, module)?)?;
     module.add_function(wrap_pyfunction!(optimal_binary_woe, module)?)?;
+    module.add_function(wrap_pyfunction!(encode_binary_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(encode_multiclass_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(encode_regression_codes, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_gpu, module)?)?;
     Ok(())
 }
