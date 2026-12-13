@@ -816,7 +816,7 @@ pub fn fit_binary_optimal(
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_binary_optimal, Trend};
+    use super::fit_binary_optimal;
 
     #[test]
     fn native_engine_returns_finite_oof_and_correct_iv() {

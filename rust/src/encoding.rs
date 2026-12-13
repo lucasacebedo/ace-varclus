@@ -522,11 +522,11 @@ pub fn encode_regression(
         let mut baseline_sse = 0.0;
 
         for fold in 0..n_folds {
-            let mut train_count = 0.0;
-            let mut train_sum = 0.0;
-            let mut heldout_count = 0.0;
-            let mut heldout_sum = 0.0;
-            let mut heldout_sumsq = 0.0;
+            let mut train_count: f64 = 0.0;
+            let mut train_sum: f64 = 0.0;
+            let mut heldout_count: f64 = 0.0;
+            let mut heldout_sum: f64 = 0.0;
+            let mut heldout_sumsq: f64 = 0.0;
             for bin in 0..n_bins {
                 let idx = fold * n_bins + bin;
                 train_count += full_count[bin] - fold_count[idx];
