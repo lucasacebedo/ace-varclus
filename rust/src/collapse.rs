@@ -44,8 +44,9 @@ fn canonicalize_direction(mut direction: Vec<f64>) -> Vec<f64> {
         .enumerate()
         .max_by(|(_, left), (_, right)| left.abs().total_cmp(&right.abs()))
         .map(|(index, _)| index);
-    if let Some(pivot) = pivot
-        && direction[pivot].is_sign_negative()
+    if pivot
+        .map(|index| direction[index].is_sign_negative())
+        .unwrap_or(false)
     {
         for value in &mut direction {
             *value = -*value;
