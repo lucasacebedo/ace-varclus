@@ -419,6 +419,7 @@ def summarize(rows: list[dict]) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=150)
+    parser.add_argument("--manifest", type=Path, default=None)
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("--max-rows", type=int, default=100_000)
@@ -434,7 +435,15 @@ def main() -> int:
         "OPENML_CACHE_DIR",
         str(Path.home() / ".cache" / "openml"),
     )
-    all_tasks = collect_tasks(args.limit)
+    if args.manifest is not None:
+        payload = json.loads(args.manifest.read_text(encoding="utf-8"))
+        all_tasks = list(payload["datasets"])
+        if len(all_tasks) != args.limit:
+            raise RuntimeError(
+                f"Manifest contains {len(all_tasks)} datasets; expected {args.limit}."
+            )
+    else:
+        all_tasks = collect_tasks(args.limit)
     tasks = [
         spec
         for index, spec in enumerate(all_tasks)
@@ -473,6 +482,7 @@ def main() -> int:
         },
         "selection": {
             "suite_order": [suite_id for suite_id, _ in SUITES],
+            "manifest": None if args.manifest is None else str(args.manifest),
             "unique_datasets_requested": args.limit,
             "shard_index": args.shard_index,
             "shard_count": args.shard_count,
