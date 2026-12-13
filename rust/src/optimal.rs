@@ -164,6 +164,86 @@ fn quantile_edges(sorted: &[f64], bins: usize) -> Vec<f64> {
     edges
 }
 
+fn training_rank_global_position(
+    total_positions: usize,
+    heldout_positions: &[usize],
+    rank: usize,
+) -> usize {
+    let mut low = 0usize;
+    let mut high = total_positions;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let heldout_through_mid = heldout_positions.partition_point(|&pos| pos <= mid);
+        let training_through_mid = mid + 1 - heldout_through_mid;
+        if training_through_mid > rank {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    low.min(total_positions.saturating_sub(1))
+}
+
+fn quantile_edges_excluding_fold(
+    values: &[f64],
+    sorted_finite_indices: &[usize],
+    heldout_positions: &[usize],
+    bins: usize,
+) -> Vec<f64> {
+    let train_len = sorted_finite_indices.len().saturating_sub(heldout_positions.len());
+    if train_len <= 1 || bins <= 1 {
+        return Vec::new();
+    }
+
+    let first_pos = training_rank_global_position(
+        sorted_finite_indices.len(),
+        heldout_positions,
+        0,
+    );
+    let last_pos = training_rank_global_position(
+        sorted_finite_indices.len(),
+        heldout_positions,
+        train_len - 1,
+    );
+    let first = values[sorted_finite_indices[first_pos]];
+    let last = values[sorted_finite_indices[last_pos]];
+    if first == last {
+        return Vec::new();
+    }
+
+    let mut edges = Vec::with_capacity(bins.saturating_sub(1));
+    for k in 1..bins {
+        let q = k as f64 / bins as f64;
+        let position = (train_len - 1) as f64 * q;
+        let lo_rank = position.floor() as usize;
+        let hi_rank = position.ceil() as usize;
+        let gamma = position - lo_rank as f64;
+        let lo_pos = training_rank_global_position(
+            sorted_finite_indices.len(),
+            heldout_positions,
+            lo_rank,
+        );
+        let hi_pos = training_rank_global_position(
+            sorted_finite_indices.len(),
+            heldout_positions,
+            hi_rank,
+        );
+        let left = values[sorted_finite_indices[lo_pos]];
+        let right = values[sorted_finite_indices[hi_pos]];
+        let edge = if gamma >= 0.5 {
+            right - (right - left) * (1.0 - gamma)
+        } else {
+            left + (right - left) * gamma
+        };
+        if edge.is_finite() {
+            edges.push(edge);
+        }
+    }
+    edges.sort_by(f64::total_cmp);
+    edges.dedup_by(|left, right| *left == *right);
+    edges
+}
+
 #[inline]
 fn bin_right(edges: &[f64], value: f64) -> usize {
     edges.partition_point(|edge| *edge <= value)
@@ -374,6 +454,7 @@ fn fold_build(
     y: &[i8],
     fold_ids: &[i32],
     sorted_finite_indices: &[usize],
+    heldout_positions: &[usize],
     fold: i32,
     prebin_count: usize,
     candidate_bins: &[usize],
@@ -382,11 +463,12 @@ fn fold_build(
     min_events: usize,
     min_nonevents: usize,
 ) -> FoldBuild {
-    let training_sorted: Vec<f64> = sorted_finite_indices
-        .iter()
-        .filter_map(|&idx| (fold_ids[idx] != fold).then_some(values[idx]))
-        .collect();
-    let base_edges = quantile_edges(&training_sorted, prebin_count.max(2));
+    let base_edges = quantile_edges_excluding_fold(
+        values,
+        sorted_finite_indices,
+        heldout_positions,
+        prebin_count.max(2),
+    );
     let prebins = base_edges.len() + 1;
     let (base_event, base_total, base_valid_event, base_valid_total) =
         aggregate_fold(values, y, fold_ids, fold, &base_edges, has_missing);
@@ -614,6 +696,11 @@ fn fit_impl(
         values[left].total_cmp(&values[right])
     });
 
+    let mut heldout_positions: Vec<Vec<usize>> = vec![Vec::new(); n_folds];
+    for (position, &row) in sorted_finite_indices.iter().enumerate() {
+        heldout_positions[fold_ids[row] as usize].push(position);
+    }
+
     let folds: Vec<FoldBuild> = (0..n_folds)
         .into_par_iter()
         .map(|fold| {
@@ -622,6 +709,7 @@ fn fit_impl(
                 y,
                 fold_ids,
                 &sorted_finite_indices,
+                &heldout_positions[fold],
                 fold as i32,
                 prebin_count,
                 &candidates,

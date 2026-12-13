@@ -128,7 +128,7 @@ def test_optimal_guardrails_are_recorded_and_respected():
     assert row["min_bin_fraction"] == 0.01
     assert row["min_events"] == 3
     assert row["min_nonevents"] == 3
-    assert row["n_bins"] <= 8
+    assert row["n_bins"] <= 10
 
 
 def test_varclus_propagates_optimal_fast_path_controls():
