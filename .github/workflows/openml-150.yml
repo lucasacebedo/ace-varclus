@@ -33,9 +33,28 @@ jobs:
       - run: python -m pip install -U pip maturin
       - run: maturin build --release --out dist --interpreter python
       - name: Build deterministic OpenML-150 manifest
+        id: manifest
+        shell: bash
         run: |
+          set -o pipefail
           python -m pip install "openml>=0.15"
-          python benchmarks/build_openml_manifest.py             --limit 150             --output openml150_manifest.json
+          python benchmarks/build_openml_manifest.py --limit 150 --output openml150_manifest.json 2>&1 | tee manifest.log
+      - name: Report manifest failure
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f manifest.log ]; then
+            {
+              echo '### OpenML-150 manifest failure'
+              echo
+              echo '~~~text'
+              tail -n 200 manifest.log
+              echo '~~~'
+            } > manifest-comment.md
+            gh pr comment ${{ github.event.pull_request.number }} --body-file manifest-comment.md
+          fi
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: ace-wheel
