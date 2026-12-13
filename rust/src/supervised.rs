@@ -166,14 +166,15 @@ pub fn fit_binary_codes(
                         (train_event + alpha) / (total_event + alpha * n_bins as f64);
                     let nonevent_share =
                         (train_nonevent + alpha) / (total_nonevent + alpha * n_bins as f64);
-                    let map = (event_share / nonevent_share.max(eps))
+                    let raw_map = (event_share / nonevent_share.max(eps))
                         .ln()
                         .clamp(-woe_clip, woe_clip);
+                    let map = if train_total > 0.0 { raw_map } else { 0.0 };
                     let logit_prior = (prior / (1.0 - prior)).ln();
                     let probability =
                         (1.0 / (1.0 + (-(logit_prior + map).clamp(-35.0, 35.0)).exp()))
                             .clamp(eps, 1.0 - eps);
-                    (if train_total > 0.0 { map } else { 0.0 }, probability)
+                    (map, probability)
                 };
                 fold_maps[offset] = map;
                 loss -= heldout_e * probability.ln()
@@ -468,11 +469,11 @@ pub fn fit_multiclass_codes(
                         (train_count + alpha) / (train_class[class] + alpha * n_bins as f64);
                     let rest_share =
                         (train_rest + alpha) / (class_rest + alpha * n_bins as f64);
-                    let map = (event_share / rest_share.max(eps))
+                    let raw_map = (event_share / rest_share.max(eps))
                         .ln()
                         .clamp(-woe_clip, woe_clip);
-                    maps[fold * width + bin * n_classes + class] =
-                        if train_bin_total > 0.0 { map } else { 0.0 };
+                    let map = if train_bin_total > 0.0 { raw_map } else { 0.0 };
+                    maps[fold * width + bin * n_classes + class] = map;
                     logits[class] = priors[class].ln() + map;
                 }
                 let max_logit = logits.iter().copied().fold(f64::NEG_INFINITY, f64::max);
