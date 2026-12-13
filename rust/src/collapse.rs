@@ -38,6 +38,22 @@ pub struct CollapseProjectorNative {
     input_width: usize,
 }
 
+fn canonicalize_direction(mut direction: Vec<f64>) -> Vec<f64> {
+    let pivot = direction
+        .iter()
+        .enumerate()
+        .max_by(|(_, left), (_, right)| left.abs().total_cmp(&right.abs()))
+        .map(|(index, _)| index);
+    if let Some(pivot) = pivot
+        && direction[pivot].is_sign_negative()
+    {
+        for value in &mut direction {
+            *value = -*value;
+        }
+    }
+    direction
+}
+
 fn leading_direction(covariance: &[f64], width: usize) -> Result<Vec<f64>, String> {
     let matrix = Mat::from_fn(width, width, |row, col| {
         covariance[row * width + col]
@@ -47,7 +63,9 @@ fn leading_direction(covariance: &[f64], width: usize) -> Result<Vec<f64>, Strin
         .map_err(|error| format!("collapse eigendecomposition failed: {error:?}"))?;
     let vectors = evd.U();
     let last = width - 1;
-    Ok((0..width).map(|row| vectors[(row, last)]).collect())
+    Ok(canonicalize_direction(
+        (0..width).map(|row| vectors[(row, last)]).collect(),
+    ))
 }
 
 impl CollapseProjectorNative {
@@ -345,7 +363,13 @@ pub fn fit_collapse_projector<'py>(
 
 #[cfg(test)]
 mod tests {
-    use super::CollapseProjectorNative;
+    use super::{canonicalize_direction, CollapseProjectorNative};
+
+    #[test]
+    fn canonical_direction_has_positive_dominant_loading() {
+        let direction = canonicalize_direction(vec![-0.2, -0.9, 0.3]);
+        assert_eq!(direction, vec![0.2, 0.9, -0.3]);
+    }
 
     #[test]
     fn collapses_multicolumn_groups_without_nonfinite_values() {
