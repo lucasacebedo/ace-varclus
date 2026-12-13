@@ -297,6 +297,7 @@ def fit_binary_optimal_woe(
                 float(min_bin_fraction),
                 int(min_events),
                 int(min_nonevents),
+                float(screening_threshold),
                 mode_target=(mode == "target"),
             )
             result = dict(native)
