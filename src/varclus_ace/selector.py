@@ -75,6 +75,23 @@ class _CollapseProjector:
             ]
             return cls(columns), raw_values
 
+        if (
+            _native is not None
+            and hasattr(_native, "fit_collapse_projector")
+        ):
+            try:
+                native_projector, projected = _native.fit_collapse_projector(
+                    np.ascontiguousarray(raw_values, dtype=np.float64),
+                    np.ascontiguousarray(groups, dtype=np.int64),
+                    int(n_groups),
+                )
+                return native_projector, np.asarray(
+                    projected,
+                    dtype=np.float64,
+                )
+            except Exception:
+                pass
+
         values = np.asarray(raw_values, dtype=np.float64)
         for group_id in range(n_groups):
             indices = np.flatnonzero(groups == group_id)

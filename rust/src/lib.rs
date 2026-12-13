@@ -1,6 +1,7 @@
 mod binning;
 mod categorical;
 mod clustering;
+mod collapse;
 mod cpu;
 mod encoding;
 mod gpu;
@@ -555,6 +556,11 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(encode_multiclass_codes, module)?)?;
     module.add_function(wrap_pyfunction!(encode_regression_codes, module)?)?;
     module.add_function(wrap_pyfunction!(cluster_partition_native, module)?)?;
+    module.add_class::<collapse::CollapseProjectorNative>()?;
+    module.add_function(wrap_pyfunction!(
+        collapse::fit_collapse_projector,
+        module
+    )?)?;
     module.add_class::<selection::IncrementalResidualState>()?;
     module.add_function(wrap_pyfunction!(
         selection::prepare_incremental_residual,
