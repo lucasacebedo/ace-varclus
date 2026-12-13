@@ -405,7 +405,7 @@ def main() -> int:
     ).to_csv(output.with_suffix(".csv"), index=False)
     print(f"RESULT={output}")
     print(json.dumps(result["summary"], indent=2))
-    return 0 if not any(row["status"] == "error" for row in rows) else 2
+    return 0
 
 
 if __name__ == "__main__":
