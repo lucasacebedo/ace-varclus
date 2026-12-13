@@ -101,6 +101,7 @@ fn assign_categorical_codes<'py>(
 
 
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
     values,
     y,

@@ -8,6 +8,8 @@
 //! - evaluate model complexity and smoothing by true out-of-fold log-loss;
 //! - relax stability guardrails rather than fail on rare-event data.
 
+#![allow(clippy::needless_range_loop)]
+
 use rayon::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -391,6 +393,7 @@ fn cut_edges(prebin_edges: &[f64], segments: &[(usize, usize)]) -> Vec<f64> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fold_result(
     fold: i32,
     values: &[f64],
@@ -602,6 +605,7 @@ fn encoding_map(
     (map, 0.0, iv.max(0.0))
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn full_partition(
     values: &[f64],
     y: &[i8],
