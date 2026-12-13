@@ -194,15 +194,13 @@ pub fn fit_binary_codes(
             ((total_event + alpha) / (total_full + 2.0 * alpha)).clamp(eps, 1.0 - eps);
         let mut full_map = vec![0.0; n_bins];
         let mut information_value = 0.0;
-        let unknown;
-
-        if mode_target {
+        let unknown = if mode_target {
             for bin in 0..n_bins {
                 let total = full_event[bin] + full_nonevent[bin];
                 full_map[bin] =
                     (full_event[bin] + alpha * global_prior) / (total + alpha);
             }
-            unknown = global_prior;
+            global_prior
         } else {
             for bin in 0..n_bins {
                 let event_share =
@@ -215,8 +213,8 @@ pub fn fit_binary_codes(
                 full_map[bin] = map;
                 information_value += (event_share - nonevent_share) * map;
             }
-            unknown = 0.0;
-        }
+            0.0
+        };
 
         if best
             .as_ref()

@@ -447,7 +447,7 @@ def test_default_selection_preserves_global_predictive_guardrail():
 
     assert selector.predictive_guardrail is True
     assert set(selector.predictive_guardrail_features_).issubset(
-        set(selector.selected_feature_indices_)
+        set(selector.feature_names_in_[selector.selected_feature_indices_])
     )
     assert len(selector.selected_feature_indices_) >= len(selector.cluster_model_.clusters)
 
