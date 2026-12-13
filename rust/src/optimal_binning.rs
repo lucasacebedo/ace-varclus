@@ -158,7 +158,6 @@ fn segment_stats(
     end: usize,
     total_event: f64,
     total_nonevent: f64,
-    final_bins: usize,
 ) -> Segment {
     let before_event = if start == 0 { 0.0 } else { prefix_event[start - 1] };
     let before_nonevent = if start == 0 { 0.0 } else { prefix_nonevent[start - 1] };
@@ -167,14 +166,14 @@ fn segment_stats(
     let total = event + nonevent;
     let rate = if total > 0.0 { event / total } else { 0.0 };
 
-    // Exact additive IV for this fixed final-bin count, using the same
-    // Haldane-style smoothing in every bin. The denominators are therefore
-    // common across all candidate segments in the k-bin DP.
-    let smoothing = 0.5;
-    let event_share = (event + smoothing)
-        / (total_event + smoothing * final_bins as f64).max(f64::EPSILON);
-    let nonevent_share = (nonevent + smoothing)
-        / (total_nonevent + smoothing * final_bins as f64).max(f64::EPSILON);
+    // Standard additive IV. A Haldane 0.5 correction is used only when a
+    // segment has zero events or zero non-events. Class denominators are
+    // fixed, so the segment score is independent of the requested final k and
+    // one dynamic-programming pass can recover every requested complexity.
+    let corrected_event = if event > 0.0 { event } else { 0.5 };
+    let corrected_nonevent = if nonevent > 0.0 { nonevent } else { 0.5 };
+    let event_share = corrected_event / total_event.max(f64::EPSILON);
+    let nonevent_share = corrected_nonevent / total_nonevent.max(f64::EPSILON);
     let woe = (event_share / nonevent_share.max(f64::EPSILON)).ln();
     let iv = (event_share - nonevent_share) * woe;
 
@@ -207,23 +206,77 @@ fn valid_segment(
         && segment.nonevent >= min_nonevents as f64
 }
 
-fn monotonic_partition(
+fn reconstruct_partition(
+    dp: &[Vec<Vec<Option<Node>>>],
+    bins: usize,
+    m: usize,
+    trend: Trend,
+) -> Option<Partition> {
+    if bins == 0 || bins >= dp.len() || m == 0 {
+        return None;
+    }
+    let final_end = m - 1;
+    let mut best_start = None;
+    let mut best_score = f64::NEG_INFINITY;
+    for start in 0..m {
+        if let Some(node) = dp[bins][final_end][start].as_ref() {
+            if node.score > best_score {
+                best_score = node.score;
+                best_start = Some(start);
+            }
+        }
+    }
+
+    let mut start = best_start?;
+    let mut end = final_end;
+    let mut k = bins;
+    let mut reconstructed = Vec::with_capacity(bins);
+    loop {
+        reconstructed.push((start, end));
+        if k == 1 {
+            break;
+        }
+        let node = dp[k][end][start].as_ref()?;
+        let previous_start = node.previous_start?;
+        end = start - 1;
+        start = previous_start;
+        k -= 1;
+    }
+    reconstructed.reverse();
+
+    Some(Partition {
+        segments: reconstructed,
+        score: best_score,
+        trend,
+    })
+}
+
+fn monotonic_partition_table(
     event: &[f64],
     nonevent: &[f64],
-    bins: usize,
+    requested_bins: &[usize],
     trend: Trend,
     min_bin_fraction: f64,
     min_events: usize,
     min_nonevents: usize,
-) -> Option<Partition> {
+) -> Vec<Option<Partition>> {
     let m = event.len();
-    if bins == 0 || bins > m || m == 0 {
-        return None;
+    let max_bins = requested_bins
+        .iter()
+        .copied()
+        .filter(|&value| value >= 1)
+        .max()
+        .unwrap_or(0)
+        .min(m);
+    let mut output = vec![None; max_bins + 1];
+    if m == 0 || max_bins == 0 {
+        return output;
     }
+
     let total_event: f64 = event.iter().sum();
     let total_nonevent: f64 = nonevent.iter().sum();
     if total_event <= 0.0 || total_nonevent <= 0.0 {
-        return None;
+        return output;
     }
     let total = total_event + total_nonevent;
     let minimum_count = (min_bin_fraction * total).max(1.0);
@@ -240,7 +293,6 @@ fn monotonic_partition(
                 end,
                 total_event,
                 total_nonevent,
-                bins,
             );
             if valid_segment(&segment, minimum_count, min_events, min_nonevents) {
                 segments[start][end] = Some(segment);
@@ -249,10 +301,8 @@ fn monotonic_partition(
     }
 
     // dp[k][end][start] means a k-bin partition covering 0..=end where the
-    // last bin is start..=end. Keeping start in the state preserves the last
-    // event rate needed for exact monotonic feasibility in the next transition.
-    let mut dp = vec![vec![vec![None::<Node>; m]; m]; bins + 1];
-
+    // final bin is start..=end. All k share the same segment IV matrix.
+    let mut dp = vec![vec![vec![None::<Node>; m]; m]; max_bins + 1];
     for end in 0..m {
         if let Some(segment) = segments[0][end].as_ref() {
             dp[1][end][0] = Some(Node {
@@ -262,7 +312,7 @@ fn monotonic_partition(
         }
     }
 
-    for k in 2..=bins {
+    for k in 2..=max_bins {
         for end in (k - 1)..m {
             for start in (k - 1)..=end {
                 let current = match segments[start][end].as_ref() {
@@ -296,39 +346,54 @@ fn monotonic_partition(
         }
     }
 
-    let final_end = m - 1;
-    let mut best_start = None;
-    let mut best_score = f64::NEG_INFINITY;
-    for start in 0..m {
-        if let Some(node) = dp[bins][final_end][start].as_ref() {
-            if node.score > best_score {
-                best_score = node.score;
-                best_start = Some(start);
-            }
+    for &bins in requested_bins {
+        if bins <= max_bins {
+            output[bins] = reconstruct_partition(&dp, bins, m, trend);
         }
     }
-    let mut start = best_start?;
-    let mut end = final_end;
-    let mut k = bins;
-    let mut reconstructed = Vec::with_capacity(bins);
-    loop {
-        reconstructed.push((start, end));
-        if k == 1 {
-            break;
-        }
-        let node = dp[k][end][start].as_ref()?;
-        let previous_start = node.previous_start?;
-        end = start - 1;
-        start = previous_start;
-        k -= 1;
-    }
-    reconstructed.reverse();
+    output
+}
 
-    Some(Partition {
-        segments: reconstructed,
-        score: best_score,
-        trend,
-    })
+fn best_monotonic_partitions(
+    event: &[f64],
+    nonevent: &[f64],
+    requested_bins: &[usize],
+    min_bin_fraction: f64,
+    min_events: usize,
+    min_nonevents: usize,
+) -> Vec<Option<Partition>> {
+    let increasing = monotonic_partition_table(
+        event,
+        nonevent,
+        requested_bins,
+        Trend::Increasing,
+        min_bin_fraction,
+        min_events,
+        min_nonevents,
+    );
+    let decreasing = monotonic_partition_table(
+        event,
+        nonevent,
+        requested_bins,
+        Trend::Decreasing,
+        min_bin_fraction,
+        min_events,
+        min_nonevents,
+    );
+    let size = increasing.len().max(decreasing.len());
+    let mut output = vec![None; size];
+    for index in 0..size {
+        let left = increasing.get(index).and_then(|value| value.clone());
+        let right = decreasing.get(index).and_then(|value| value.clone());
+        output[index] = match (left, right) {
+            (Some(left), Some(right)) => {
+                if left.score >= right.score { Some(left) } else { Some(right) }
+            }
+            (Some(value), None) | (None, Some(value)) => Some(value),
+            (None, None) => None,
+        };
+    }
+    output
 }
 
 fn best_monotonic_partition(
@@ -339,31 +404,16 @@ fn best_monotonic_partition(
     min_events: usize,
     min_nonevents: usize,
 ) -> Option<Partition> {
-    let increasing = monotonic_partition(
+    best_monotonic_partitions(
         event,
         nonevent,
-        bins,
-        Trend::Increasing,
+        &[bins],
         min_bin_fraction,
         min_events,
         min_nonevents,
-    );
-    let decreasing = monotonic_partition(
-        event,
-        nonevent,
-        bins,
-        Trend::Decreasing,
-        min_bin_fraction,
-        min_events,
-        min_nonevents,
-    );
-    match (increasing, decreasing) {
-        (Some(left), Some(right)) => {
-            if left.score >= right.score { Some(left) } else { Some(right) }
-        }
-        (Some(value), None) | (None, Some(value)) => Some(value),
-        (None, None) => None,
-    }
+    )
+    .get(bins)
+    .and_then(|value| value.clone())
 }
 
 fn collapse_counts(values: &[f64], segments: &[(usize, usize)]) -> Vec<f64> {
@@ -457,32 +507,48 @@ fn fold_result(
         }
     }
 
-    let candidates = candidate_bins
+    let feasible_bins: Vec<usize> = candidate_bins
+        .iter()
+        .copied()
+        .filter(|&requested| requested <= prebins)
+        .collect();
+    let guarded = best_monotonic_partitions(
+        &train_event,
+        &train_nonevent,
+        &feasible_bins,
+        min_bin_fraction,
+        min_events,
+        min_nonevents,
+    );
+    let relaxed_table = if min_bin_fraction > 0.0 || min_events > 0 || min_nonevents > 0 {
+        Some(best_monotonic_partitions(
+            &train_event,
+            &train_nonevent,
+            &feasible_bins,
+            0.0,
+            0,
+            0,
+        ))
+    } else {
+        None
+    };
+
+    let candidates = feasible_bins
         .iter()
         .filter_map(|&requested_bins| {
-            if requested_bins > prebins {
-                return None;
-            }
-            let mut relaxed = false;
-            let partition = best_monotonic_partition(
-                &train_event,
-                &train_nonevent,
-                requested_bins,
-                min_bin_fraction,
-                min_events,
-                min_nonevents,
-            )
-            .or_else(|| {
-                relaxed = true;
-                best_monotonic_partition(
-                    &train_event,
-                    &train_nonevent,
-                    requested_bins,
-                    0.0,
-                    0,
-                    0,
-                )
-            })?;
+            let guarded_partition = guarded
+                .get(requested_bins)
+                .and_then(|value| value.clone());
+            let (partition, relaxed) = match guarded_partition {
+                Some(partition) => (partition, false),
+                None => {
+                    let partition = relaxed_table
+                        .as_ref()
+                        .and_then(|table| table.get(requested_bins))
+                        .and_then(|value| value.clone())?;
+                    (partition, true)
+                }
+            };
 
             let mut collapsed_train_event = collapse_counts(&train_event, &partition.segments);
             let mut collapsed_train_nonevent =
