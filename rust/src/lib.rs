@@ -162,6 +162,20 @@ fn numeric_bin_codes<'py>(
     ))
 }
 
+
+#[pyfunction]
+fn assign_numeric_edges<'py>(
+    py: Python<'py>,
+    values: PyReadonlyArray1<'py, f64>,
+    edges: PyReadonlyArray1<'py, f64>,
+    missing_bin: isize,
+) -> PyResult<Bound<'py, PyArray1<i32>>> {
+    let owned_values = values.as_slice()?.to_vec();
+    let owned_edges = edges.as_slice()?.to_vec();
+    let codes = py.detach(|| binning::assign_edges(&owned_values, &owned_edges, missing_bin));
+    Ok(codes.into_pyarray(py))
+}
+
 #[pyfunction]
 #[pyo3(signature = (values, categories, rare_token))]
 fn assign_categorical_codes<'py>(
@@ -434,6 +448,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(gpu_info, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_cpu, module)?)?;
     module.add_function(wrap_pyfunction!(numeric_bin_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(assign_numeric_edges, module)?)?;
     module.add_function(wrap_pyfunction!(assign_categorical_codes, module)?)?;
     module.add_function(wrap_pyfunction!(optimal_binary_woe, module)?)?;
     module.add_function(wrap_pyfunction!(encode_binary_codes, module)?)?;

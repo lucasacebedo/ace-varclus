@@ -283,3 +283,29 @@ def numeric_codes(
         tuning_sample_size=tuning_sample_size,
         random_state=random_state,
     )
+
+
+def assign_numeric_edges(
+    values: np.ndarray,
+    edges: np.ndarray,
+    missing_bin_index: int | None,
+) -> np.ndarray:
+    """Assign fitted numerical edges in Rust, with NumPy as a safe fallback."""
+    values = np.ascontiguousarray(np.asarray(values, dtype=np.float64))
+    edges = np.ascontiguousarray(np.asarray(edges, dtype=np.float64))
+    if _native is not None and hasattr(_native, "assign_numeric_edges"):
+        try:
+            missing = -1 if missing_bin_index is None else int(missing_bin_index)
+            return np.asarray(
+                _native.assign_numeric_edges(values, edges, missing),
+                dtype=np.int32,
+            )
+        except Exception:
+            pass
+    codes = np.searchsorted(edges, values, side="right").astype(np.int32)
+    missing = ~np.isfinite(values)
+    if missing.any():
+        codes[missing] = (
+            -1 if missing_bin_index is None else int(missing_bin_index)
+        )
+    return codes

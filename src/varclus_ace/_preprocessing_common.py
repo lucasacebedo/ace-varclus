@@ -11,7 +11,7 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.utils.multiclass import type_of_target
 from sklearn.utils.validation import check_is_fitted
 
-from ._native_kernels import _categorical_mapping, assign_mapped_codes
+from ._native_kernels import _categorical_mapping, assign_mapped_codes, assign_numeric_edges
 from ._native_kernels import numeric_codes as _numeric_codes
 from ._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX, _FeatureState
 
@@ -396,13 +396,11 @@ class _CommonMixin:
         if state.kind in {'numerical', 'datetime'}:
             values = self._numeric_values(series, state.kind)
             edges = state.edges if state.edges is not None else np.asarray([], dtype=float)
-            codes = np.searchsorted(edges, values, side='right').astype(np.int32)
-            missing = ~np.isfinite(values)
-            if missing.any():
-                if state.missing_bin_index is None:
-                    codes[missing] = -1
-                else:
-                    codes[missing] = state.missing_bin_index
+            codes = assign_numeric_edges(
+                values,
+                edges,
+                state.missing_bin_index,
+            )
         else:
             mapping = state.category_to_bin or {}
             # New fitted states prefix observed literals to avoid sentinel
