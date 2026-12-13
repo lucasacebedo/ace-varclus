@@ -920,7 +920,7 @@ mod tests {
         let y: Vec<i8> = (0..400)
             .map(|index| if index % 20 < index / 20 { 1 } else { 0 })
             .collect();
-        let fold_ids: Vec<i32> = (0..400).map(|index| (index % 5) as i32).collect();
+        let fold_ids: Vec<i32> = (0..400).map(|index| index % 5).collect();
         let result = fit_binary(
             &values,
             &y,
