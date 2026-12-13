@@ -89,16 +89,37 @@ def binary_auc(y_true: np.ndarray, score: np.ndarray) -> float:
     return max(auc, 1.0 - auc)
 
 
-def numeric_columns(frame: pd.DataFrame) -> list[str]:
+def numeric_columns(frame: pd.DataFrame) -> list:
     cols = [
-        str(name)
+        name
         for name in frame.columns
         if pd.api.types.is_numeric_dtype(frame[name].dtype)
         and not pd.api.types.is_bool_dtype(frame[name].dtype)
         and frame[name].nunique(dropna=True) > 2
     ]
-    cols.sort(key=lambda name: int(frame[name].nunique(dropna=True)), reverse=True)
+    cols.sort(
+        key=lambda name: int(frame[name].nunique(dropna=True)),
+        reverse=True,
+    )
     return cols
+
+
+def stratified_subset(
+    indices: np.ndarray,
+    y: np.ndarray,
+    size: int,
+    seed: int,
+) -> np.ndarray:
+    indices = np.asarray(indices, dtype=np.int64)
+    if size >= len(indices):
+        return indices
+    chosen, _ = train_test_split(
+        indices,
+        train_size=size,
+        random_state=seed,
+        stratify=y[indices],
+    )
+    return np.sort(np.asarray(chosen, dtype=np.int64))
 
 
 def compare_fastbinning_real(
@@ -154,7 +175,7 @@ def compare_fastbinning_real(
 
         comparisons.append(
             {
-                "feature": name,
+                "feature": str(name),
                 "fast_seconds": float(fast_seconds),
                 "ace_seconds": float(ace_seconds),
                 "ace_vs_fast_time_ratio": float(
@@ -189,17 +210,37 @@ def evaluate_task(
 
     labels = LabelEncoder()
     y_encoded = labels.fit_transform(np.asarray(y)).astype(np.int32, copy=False)
-    X, y_encoded = stratified_cap(X, y_encoded, max_rows, seed)
     classes, class_counts = np.unique(y_encoded, return_counts=True)
     if len(classes) < 2 or int(class_counts.min()) < 4:
         raise RuntimeError("Too few observations in the least frequent class")
 
-    train_idx, test_idx = train_test_split(
-        np.arange(len(X)),
-        test_size=0.20,
-        random_state=seed,
-        stratify=y_encoded,
+    train_idx, test_idx = task.get_train_test_split_indices(
+        fold=0,
+        repeat=0,
+        sample=0,
     )
+    train_idx = np.asarray(train_idx, dtype=np.int64)
+    test_idx = np.asarray(test_idx, dtype=np.int64)
+
+    if max_rows is not None and len(train_idx) + len(test_idx) > max_rows:
+        train_share = len(train_idx) / max(len(train_idx) + len(test_idx), 1)
+        train_size = max(len(classes) * 2, int(round(max_rows * train_share)))
+        train_size = min(train_size, len(train_idx))
+        test_size = max(len(classes) * 2, max_rows - train_size)
+        test_size = min(test_size, len(test_idx))
+        train_idx = stratified_subset(
+            train_idx,
+            y_encoded,
+            train_size,
+            seed,
+        )
+        test_idx = stratified_subset(
+            test_idx,
+            y_encoded,
+            test_size,
+            seed + 1,
+        )
+
     X_train = X.iloc[train_idx].reset_index(drop=True)
     X_test = X.iloc[test_idx].reset_index(drop=True)
     y_train = y_encoded[train_idx]
@@ -262,7 +303,10 @@ def evaluate_task(
         "status": "ok",
         "target_type": target_kind,
         "rows": int(len(X)),
+        "evaluated_rows": int(len(X_train) + len(X_test)),
         "train_rows": int(len(X_train)),
+        "test_rows": int(len(X_test)),
+        "split": "OpenML task repeat=0 fold=0 sample=0",
         "columns": int(X.shape[1]),
         "classes": int(len(classes)),
         "fit_seconds": float(fit_seconds),
