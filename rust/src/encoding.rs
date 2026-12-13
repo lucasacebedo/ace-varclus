@@ -5,6 +5,10 @@
 //! fallback; production wheels execute these kernels in Rust.
 
 #[derive(Clone, Debug)]
+type BinaryBest = (f64, f64, f64, f64, Vec<f64>, Vec<f64>, Vec<f64>, f64);
+type MulticlassBest = (f64, f64, f64, f64, Vec<f64>, Vec<f64>, f64);
+type RegressionBest = (f64, f64, f64, f64, Vec<f64>, Vec<f64>);
+
 pub struct EncodingOutput {
     pub full: Vec<f64>,
     pub full_rows: usize,
@@ -135,7 +139,7 @@ pub fn encode_binary(
     let n_rows = codes.len().max(1) as f64;
     let eps = f64::EPSILON;
 
-    let mut best: Option<(f64, f64, f64, f64, Vec<f64>, Vec<f64>, Vec<f64>, f64)> = None;
+    let mut best: Option<BinaryBest> = None;
     for &alpha in alphas {
         if alpha <= 0.0 {
             continue;
@@ -169,25 +173,25 @@ pub fn encode_binary(
                 let train_event = full_event[bin] - fold_event[idx];
                 let train_total = full_total[bin] - fold_total[idx];
                 let train_nonevent = train_total - train_event;
-                let value;
-                let probability;
-                if target_mode {
-                    value = (train_event + alpha * prior) / (train_total + alpha);
-                    probability = value.clamp(eps, 1.0 - eps);
+                let (value, probability) = if target_mode {
+                    let value =
+                        (train_event + alpha * prior) / (train_total + alpha);
+                    (value, value.clamp(eps, 1.0 - eps))
                 } else {
                     let pe = (train_event + alpha)
                         / (total_event + alpha * n_bins as f64);
                     let pn = (train_nonevent + alpha)
                         / (total_nonevent + alpha * n_bins as f64);
-                    value = if train_total > 0.0 {
+                    let value = if train_total > 0.0 {
                         (pe / pn).ln().clamp(-woe_clip, woe_clip)
                     } else {
                         0.0
                     };
-                    probability = (1.0
+                    let probability = (1.0
                         / (1.0 + (-(prior_logit + value).clamp(-35.0, 35.0)).exp()))
                     .clamp(eps, 1.0 - eps);
-                }
+                    (value, probability)
+                };
                 maps[idx] = value;
                 let heldout_e = fold_event[idx];
                 let heldout_n = fold_total[idx] - heldout_e;
@@ -312,7 +316,7 @@ pub fn encode_multiclass(
     let n_rows = codes.len().max(1) as f64;
     let eps = f64::EPSILON;
 
-    let mut best: Option<(f64, f64, f64, f64, Vec<f64>, Vec<f64>, f64)> = None;
+    let mut best: Option<MulticlassBest> = None;
     for &alpha in alphas {
         if alpha <= 0.0 {
             continue;
@@ -511,7 +515,7 @@ pub fn encode_regression(
     let global_mean = y.iter().sum::<f64>() / y.len().max(1) as f64;
     let n_rows = y.len().max(1) as f64;
     let eps = f64::EPSILON;
-    let mut best: Option<(f64, f64, f64, f64, Vec<f64>, Vec<f64>)> = None;
+    let mut best: Option<RegressionBest> = None;
 
     for &alpha in alphas {
         if alpha <= 0.0 {
@@ -555,7 +559,6 @@ pub fn encode_regression(
         let mse = sse / n_rows;
         let baseline_mse = baseline_sse / n_rows;
         let relative = mse / baseline_mse.max(eps);
-        let quality = (1.0 - relative).max(0.0);
         let full_map: Vec<f64> = (0..n_bins)
             .map(|bin| {
                 (full_sum[bin] + alpha * global_mean) / (full_count[bin] + alpha)

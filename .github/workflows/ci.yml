@@ -82,8 +82,29 @@ jobs:
             echo '```'
           } > install-comment.md
           gh pr comment ${{ github.event.pull_request.number }} --body-file install-comment.md
-      - if: success()
-        run: pytest -q
+      - name: Pytest
+        id: pytest
+        if: success()
+        shell: bash
+        run: |
+          set -o pipefail
+          pytest -q 2>&1 | tee pytest.log
+      - name: Report pytest failure
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f pytest.log ]; then
+            {
+              echo "### Pytest failure: ${{ matrix.os }} / Python ${{ matrix.python-version }}"
+              echo
+              echo '~~~text'
+              tail -n 200 pytest.log
+              echo '~~~'
+            } > pytest-comment.md
+            gh pr comment ${{ github.event.pull_request.number }} --body-file pytest-comment.md
+          fi
       - if: success()
         run: python -m compileall -q src tests examples
 

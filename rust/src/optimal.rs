@@ -543,11 +543,11 @@ fn fold_build(
     }
 }
 
-fn find_candidate<'a>(
-    fold: &'a FoldBuild,
+fn find_candidate(
+    fold: &FoldBuild,
     finite_bins: usize,
     trend: Trend,
-) -> Option<&'a FoldCandidate> {
+) -> Option<&FoldCandidate> {
     fold.candidates
         .iter()
         .find(|candidate| candidate.finite_bins == finite_bins && candidate.trend == trend)
@@ -837,8 +837,8 @@ fn fit_impl(
 
     let mut fold_states: Vec<(Vec<f64>, Vec<f64>, usize)> =
         Vec::with_capacity(n_folds);
-    for fold_index in 0..n_folds {
-        let part = find_candidate(&folds[fold_index], best.finite_bins, best.trend)
+    for fold in folds.iter().take(n_folds) {
+        let part = find_candidate(fold, best.finite_bins, best.trend)
             .ok_or_else(|| "chosen candidate missing from a fold".to_string())?;
         let (map, _, _) = mapping(
             &part.train_event,
@@ -1008,7 +1008,7 @@ mod tests {
     fn native_engine_returns_finite_oof_and_correct_iv() {
         let values: Vec<f64> = (0..2000).map(|i| i as f64 / 100.0).collect();
         let y: Vec<i8> = values.iter().map(|&x| i8::from(x > 10.0)).collect();
-        let folds: Vec<i32> = (0..2000).map(|i| (i % 5) as i32).collect();
+        let folds: Vec<i32> = (0..2000).map(|i| i % 5).collect();
         let result = fit_binary_optimal(
             &values,
             &y,
