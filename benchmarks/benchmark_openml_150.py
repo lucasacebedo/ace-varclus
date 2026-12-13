@@ -44,14 +44,21 @@ def oriented_auc(y: np.ndarray, score: np.ndarray) -> float:
 
 def _metadata_frame() -> pd.DataFrame:
     try:
-        frame = openml.datasets.list_datasets(status="active")
+        raw = openml.datasets.list_datasets(status="active")
     except TypeError:
-        # openml-python <=0.14 still required the explicit output format.
-        frame = openml.datasets.list_datasets(
+        raw = openml.datasets.list_datasets(
             output_format="dataframe",
             status="active",
         )
-    return pd.DataFrame(frame).reset_index(drop=True)
+    if isinstance(raw, pd.DataFrame):
+        frame = raw.copy()
+    elif isinstance(raw, dict):
+        frame = pd.DataFrame.from_dict(raw, orient="index")
+        if "did" not in frame.columns and "data_id" not in frame.columns:
+            frame["did"] = frame.index
+    else:
+        frame = pd.DataFrame(raw)
+    return frame.reset_index(drop=True)
 
 
 def _eligible_metadata(frame: pd.DataFrame) -> pd.DataFrame:
