@@ -10,7 +10,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.utils.validation import validate_data
 
-from ._optimal_binning import fit_binary_optimal_woe
+from ._optimal_binning import fit_binary_optimal_woe, native_optimal_binning_available
 from ._preprocessing_types import _EPS, _MISSING, _FeatureState
 
 
@@ -327,6 +327,7 @@ class _FitMixin:
                     min_bin_fraction=self.optimal_min_bin_fraction,
                     min_events=self.optimal_min_events,
                     min_nonevents=self.optimal_min_nonevents,
+                    screening_threshold=self.optimal_screening_threshold,
                     mode="woe" if self.mode_ == "woe" else "target",
                     output_rows=output_rows if return_oof else None,
                 )
@@ -362,7 +363,11 @@ class _FitMixin:
                         "missing_bin": bool(
                             result["missing_bin_index"] is not None
                         ),
-                        "binning_method": "optimal_merge_oof",
+                        "binning_method": (
+                            "native_screened"
+                            if bool(result.get("screened", False))
+                            else "optimal_merge_oof"
+                        ),
                         "prebins": int(result["prebins"]),
                         "merge_steps": int(result["merge_steps"]),
                         "fold_prebins_min": int(
@@ -378,7 +383,7 @@ class _FitMixin:
                         "selection_loss": float(
                             result["selection_loss"]
                         ),
-                        "optimal_screened": False,
+                        "optimal_screened": bool(result.get("screened", False)),
                         "screening_threshold": float(self.optimal_screening_threshold),
                         "min_bin_fraction": float(result["min_bin_fraction"]),
                         "min_events": int(result["min_events"]),

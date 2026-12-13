@@ -97,6 +97,7 @@ pub struct OptimalBinningResult {
     pub min_events: usize,
     pub min_nonevents: usize,
     pub guardrails_relaxed: bool,
+    pub screened: bool,
     pub monotonic: bool,
     pub trend: String,
 }
@@ -111,6 +112,7 @@ pub struct OptimalBinningConfig<'a> {
     pub min_bin_fraction: f64,
     pub min_events: usize,
     pub min_nonevents: usize,
+    pub screening_threshold: f64,
     pub mode_target: bool,
 }
 
@@ -653,6 +655,59 @@ fn full_partition(
     ))
 }
 
+fn select_best_candidate(
+    folds: &[FoldResult],
+    candidate_bins: &[usize],
+    alphas: &[f64],
+    rows: f64,
+    woe_clip: f64,
+    bin_penalty: f64,
+    mode_target: bool,
+) -> Option<(usize, f64, f64, f64, f64)> {
+    let mut best: Option<(usize, f64, f64, f64, f64)> = None;
+    for &requested in candidate_bins {
+        for &alpha in alphas {
+            if !alpha.is_finite() || alpha <= 0.0 {
+                continue;
+            }
+            let mut total_loss = 0.0;
+            let mut total_baseline = 0.0;
+            let mut complete = true;
+            for fold in folds {
+                let candidate = fold
+                    .candidates
+                    .iter()
+                    .find(|candidate| candidate.finite_bins == requested);
+                match candidate {
+                    Some(candidate) => {
+                        let (loss, baseline) =
+                            candidate_loss(candidate, alpha, woe_clip, mode_target);
+                        total_loss += loss;
+                        total_baseline += baseline;
+                    }
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
+            if !complete {
+                continue;
+            }
+            let loss = total_loss / rows;
+            let baseline = total_baseline / rows;
+            let selection = loss + bin_penalty * requested as f64;
+            if best
+                .as_ref()
+                .is_none_or(|(_, _, _, _, best_selection)| selection < *best_selection)
+            {
+                best = Some((requested, alpha, loss, baseline, selection));
+            }
+        }
+    }
+    best
+}
+
 pub fn fit_binary(
     values: &[f64],
     y: &[i8],
@@ -705,7 +760,14 @@ pub fn fit_binary(
         return Err("at least two folds are required".to_string());
     }
 
-    let folds: Vec<FoldResult> = (0..n_folds)
+    let rows = values.len() as f64;
+
+    // Native fast gate: a 2-bin monotonic OOF model over only eight prebins.
+    // Weak variables stop here; signal-bearing variables proceed to the full
+    // 64-prebin multi-complexity search.
+    let screening_prebins = config.prebin_count.min(8).max(2);
+    let screening_bins = [2usize];
+    let screening_folds: Vec<FoldResult> = (0..n_folds)
         .into_par_iter()
         .map(|fold| {
             fold_result(
@@ -714,64 +776,73 @@ pub fn fit_binary(
                 y,
                 fold_ids,
                 &sorted_finite_indices,
-                &candidate_bins,
-                config.prebin_count,
-                config.min_bin_fraction,
-                config.min_events,
-                config.min_nonevents,
+                &screening_bins,
+                screening_prebins,
+                0.0,
+                0,
+                0,
             )
         })
         .collect();
+    let screening_best = select_best_candidate(
+        &screening_folds,
+        &screening_bins,
+        config.alphas,
+        rows,
+        config.woe_clip,
+        config.bin_penalty,
+        config.mode_target,
+    );
+    let screening_quality = screening_best
+        .as_ref()
+        .map(|(_, _, loss, baseline, _)| {
+            (1.0 - *loss / baseline.max(f64::EPSILON)).max(0.0)
+        })
+        .unwrap_or(0.0);
+    let screened = config.screening_threshold > 0.0
+        && screening_quality < config.screening_threshold;
 
-    let rows = values.len() as f64;
-    let mut best: Option<(usize, f64, f64, f64, f64)> = None;
-    for &requested in &candidate_bins {
-        for &alpha in config.alphas {
-            if !alpha.is_finite() || alpha <= 0.0 {
-                continue;
-            }
-            let mut total_loss = 0.0;
-            let mut total_baseline = 0.0;
-            let mut complete = true;
-            for fold in &folds {
-                let candidate = fold
-                    .candidates
-                    .iter()
-                    .find(|candidate| candidate.finite_bins == requested);
-                match candidate {
-                    Some(candidate) => {
-                        let (loss, baseline) = candidate_loss(
-                            candidate,
-                            alpha,
-                            config.woe_clip,
-                            config.mode_target,
-                        );
-                        total_loss += loss;
-                        total_baseline += baseline;
-                    }
-                    None => {
-                        complete = false;
-                        break;
-                    }
-                }
-            }
-            if !complete {
-                continue;
-            }
-            let loss = total_loss / rows;
-            let baseline = total_baseline / rows;
-            let selection = loss + config.bin_penalty * requested as f64;
-            if best
-                .as_ref()
-                .is_none_or(|(_, _, _, _, best_selection)| selection < *best_selection)
-            {
-                best = Some((requested, alpha, loss, baseline, selection));
-            }
-        }
-    }
+    let (folds, active_candidate_bins, final_prebin_count, selected_best) = if screened {
+        (
+            screening_folds,
+            screening_bins.to_vec(),
+            screening_prebins,
+            screening_best,
+        )
+    } else {
+        let folds: Vec<FoldResult> = (0..n_folds)
+            .into_par_iter()
+            .map(|fold| {
+                fold_result(
+                    fold,
+                    values,
+                    y,
+                    fold_ids,
+                    &sorted_finite_indices,
+                    &candidate_bins,
+                    config.prebin_count,
+                    config.min_bin_fraction,
+                    config.min_events,
+                    config.min_nonevents,
+                )
+            })
+            .collect();
+        let best = select_best_candidate(
+            &folds,
+            &candidate_bins,
+            config.alphas,
+            rows,
+            config.woe_clip,
+            config.bin_penalty,
+            config.mode_target,
+        );
+        (folds, candidate_bins.clone(), config.prebin_count, best)
+    };
 
     let (chosen_bins, chosen_alpha, loss, baseline_loss, selection_loss) =
-        best.ok_or_else(|| "no complete OOF optimal-binning candidate was feasible".to_string())?;
+        selected_best.ok_or_else(|| {
+            "no complete OOF optimal-binning candidate was feasible".to_string()
+        })?;
     let quality = (1.0 - loss / baseline_loss.max(f64::EPSILON)).max(0.0);
 
     let mut oof = vec![0.0; values.len()];
@@ -825,10 +896,10 @@ pub fn fit_binary(
             y,
             &sorted_finite_indices,
             chosen_bins,
-            config.prebin_count,
-            config.min_bin_fraction,
-            config.min_events,
-            config.min_nonevents,
+            final_prebin_count,
+            if screened { 0.0 } else { config.min_bin_fraction },
+            if screened { 0 } else { config.min_events },
+            if screened { 0 } else { config.min_nonevents },
         )
         .ok_or_else(|| "final optimal-binning partition could not be built".to_string())?;
     guardrails_relaxed |= final_relaxed;
@@ -880,11 +951,12 @@ pub fn fit_binary(
             fold_prebins_min
         },
         fold_prebins_max,
-        candidate_bins,
+        candidate_bins: active_candidate_bins,
         min_bin_fraction: config.min_bin_fraction,
         min_events: config.min_events,
         min_nonevents: config.min_nonevents,
         guardrails_relaxed,
+        screened,
         monotonic: true,
         trend: trend.as_str().to_string(),
     })
@@ -925,6 +997,7 @@ mod tests {
                 min_bin_fraction: 0.01,
                 min_events: 1,
                 min_nonevents: 1,
+                screening_threshold: 0.0,
                 mode_target: false,
             },
         )

@@ -269,6 +269,7 @@ def fit_binary_optimal_woe(
     min_bin_fraction=0.01,
     min_events=5,
     min_nonevents=5,
+    screening_threshold=0.0,
     mode="woe",
     output_rows=None,
 ):
@@ -484,6 +485,7 @@ def fit_binary_optimal_woe(
                 min_bin_fraction=0.0,
                 min_events=0,
                 min_nonevents=0,
+                screening_threshold=0.0,
                 mode=mode,
                 output_rows=output_rows,
             )

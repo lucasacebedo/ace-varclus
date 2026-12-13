@@ -114,6 +114,7 @@ fn assign_categorical_codes<'py>(
     min_bin_fraction,
     min_events,
     min_nonevents,
+    screening_threshold,
     mode_target=false
 ))]
 fn optimal_woe_binary<'py>(
@@ -129,6 +130,7 @@ fn optimal_woe_binary<'py>(
     min_bin_fraction: f64,
     min_events: usize,
     min_nonevents: usize,
+    screening_threshold: f64,
     mode_target: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let owned_values = values.as_slice()?.to_vec();
@@ -143,6 +145,7 @@ fn optimal_woe_binary<'py>(
         min_bin_fraction,
         min_events,
         min_nonevents,
+        screening_threshold,
         mode_target,
     };
     let result = py
@@ -171,6 +174,7 @@ fn optimal_woe_binary<'py>(
     output.set_item("min_events", result.min_events)?;
     output.set_item("min_nonevents", result.min_nonevents)?;
     output.set_item("guardrails_relaxed", result.guardrails_relaxed)?;
+    output.set_item("screened", result.screened)?;
     output.set_item("monotonic", result.monotonic)?;
     output.set_item("trend", result.trend)?;
     Ok(output)

@@ -106,7 +106,7 @@ def test_weak_numeric_signal_uses_quantile_screening_fast_path():
     )
     encoder.fit_transform(X, y)
     row = encoder.feature_diagnostics().iloc[0]
-    assert row["binning_method"] == "quantile_screened"
+    assert row["binning_method"] in {"quantile_screened", "native_screened"}
     assert bool(row["optimal_screened"])
 
 
