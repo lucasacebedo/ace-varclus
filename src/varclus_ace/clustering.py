@@ -10,6 +10,11 @@ import pandas as pd
 
 from ._backend import BackendDecision, correlation_matrix
 
+try:
+    from . import _native
+except ImportError:
+    _native = None
+
 _EPS = np.finfo(np.float64).eps
 
 
@@ -29,6 +34,7 @@ class ClusterModel:
     backend: str = "python"
     device: str | None = None
     backend_reason: str | None = None
+    partition_backend: str = "python"
     component: str = "principal"
     matrix: str = "correlation"
     means: np.ndarray | None = None
@@ -678,6 +684,7 @@ def cluster_variables(
     )
     legacy_tables = component == "principal" and matrix == "correlation"
     factor_cache: dict[tuple[int, ...], _ClusterFactors] = {}
+    partition_backend = "python"
 
     def _finish(clusters: list[list[int]]) -> ClusterModel:
         return _assemble_model(
@@ -692,6 +699,7 @@ def cluster_variables(
             decision_actual=decision.actual,
             decision_device=decision.device,
             decision_reason=decision.reason,
+            partition_backend=partition_backend,
             max_second_eigenvalue=resolved_second_eigenvalue if second_eigenvalue_active else None,
             proportion=resolved_proportion if proportion_active else None,
             factor_cache=factor_cache,
@@ -699,6 +707,38 @@ def cluster_variables(
 
     if n_features == 0:
         return _finish([])
+
+    if (
+        backend != "python"
+        and _native is not None
+        and hasattr(_native, "cluster_partition_native")
+    ):
+        try:
+            native_clusters = _native.cluster_partition_native(
+                np.ascontiguousarray(corr, dtype=np.float64),
+                (
+                    float(resolved_second_eigenvalue)
+                    if second_eigenvalue_active
+                    else None
+                ),
+                (
+                    float(resolved_proportion)
+                    if proportion_active
+                    else None
+                ),
+                max_clusters,
+                quality,
+                component,
+            )
+            clusters = [
+                [int(feature) for feature in cluster]
+                for cluster in native_clusters
+            ]
+            if clusters and all(clusters):
+                partition_backend = "rust"
+                return _finish(clusters)
+        except Exception:
+            pass
 
     clusters: list[list[int]] = [list(range(n_features))]
     while True:
@@ -847,6 +887,7 @@ def _assemble_model(
     decision_actual: str,
     decision_device: str | None,
     decision_reason: str | None,
+    partition_backend: str,
     max_second_eigenvalue: float | None,
     proportion: float | None,
     factor_cache: dict[tuple[int, ...], _ClusterFactors],
@@ -882,6 +923,7 @@ def _assemble_model(
         backend=decision_actual,
         device=decision_device,
         backend_reason=decision_reason,
+        partition_backend=partition_backend,
         component=component,
         matrix=matrix,
         means=means,
