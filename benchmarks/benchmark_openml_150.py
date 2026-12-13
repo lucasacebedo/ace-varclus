@@ -151,10 +151,7 @@ def load_dataset(dataset_id: int) -> tuple[pd.DataFrame, np.ndarray, dict]:
     if not target:
         raise ValueError("dataset has no default target")
 
-    X, y_raw, _, _ = dataset.get_data(
-        target=str(target),
-        dataset_format="dataframe",
-    )
+    X, y_raw, _, _ = dataset.get_data(target=str(target))
     X = pd.DataFrame(X).reset_index(drop=True)
     y_raw = pd.Series(y_raw).reset_index(drop=True)
     valid = ~y_raw.isna()
