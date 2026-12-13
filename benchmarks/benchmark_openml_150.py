@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import openml
+from openml.tasks import TaskType
 import pandas as pd
 from fastbinning import NumericalBinning
 from sklearn.linear_model import LogisticRegression
@@ -36,43 +37,86 @@ SUITES = (
 
 
 def collect_tasks(limit: int) -> list[dict]:
+    listing = openml.tasks.list_tasks(
+        task_type=TaskType.SUPERVISED_CLASSIFICATION,
+        size=10_000,
+    )
+    if "status" in listing.columns:
+        active = listing["status"].astype(str).str.lower().eq("active")
+        if active.any():
+            listing = listing.loc[active].copy()
+    if listing.empty:
+        raise RuntimeError("OpenML returned no active classification tasks.")
+
+    task_col = "tid" if "tid" in listing.columns else "task_id"
+    data_col = "did" if "did" in listing.columns else "dataset_id"
+    if task_col not in listing.columns or data_col not in listing.columns:
+        raise RuntimeError(
+            f"Unexpected OpenML task-list columns: {list(listing.columns)}"
+        )
+
+    listing = listing.copy()
+    listing[task_col] = listing[task_col].astype(int)
+    listing[data_col] = listing[data_col].astype(int)
+
+    # If multiple classification tasks exist for one dataset, prefer the
+    # smallest task id for deterministic reproducibility.
+    listing = listing.sort_values([data_col, task_col], kind="stable")
+    preferred_task_by_dataset = (
+        listing.drop_duplicates(data_col, keep="first")
+        .set_index(data_col)[task_col]
+        .to_dict()
+    )
+    dataset_by_task = (
+        listing.drop_duplicates(task_col, keep="first")
+        .set_index(task_col)[data_col]
+        .to_dict()
+    )
+
     selected: list[dict] = []
     seen_datasets: set[int] = set()
+
     for suite_id, suite_name in SUITES:
         suite = openml.study.get_suite(suite_id)
-        task_ids = [int(value) for value in suite.tasks]
-        task_objects = openml.tasks.get_tasks(
-            task_ids,
-            download_data=False,
-            download_qualities=False,
-        )
-        for task in task_objects:
-            task_id_value = getattr(task, "id", None)
-            if task_id_value is None:
-                task_id_value = getattr(task, "task_id", None)
-            dataset_id_value = getattr(task, "dataset_id", None)
-            if dataset_id_value is None:
-                dataset_id_value = getattr(task, "data_set_id", None)
-            if task_id_value is None or dataset_id_value is None:
-                raise RuntimeError(
-                    f"OpenML task metadata missing ids in suite {suite_id}"
-                )
-            task_id = int(task_id_value)
-            dataset_id = int(dataset_id_value)
-            if dataset_id in seen_datasets:
+        for task_id in map(int, suite.tasks):
+            dataset_id = dataset_by_task.get(task_id)
+            if dataset_id is None or dataset_id in seen_datasets:
                 continue
             seen_datasets.add(dataset_id)
             selected.append(
                 {
                     "suite_id": int(suite_id),
                     "suite": suite_name,
-                    "task_id": task_id,
-                    "dataset_id": dataset_id,
+                    "task_id": int(task_id),
+                    "dataset_id": int(dataset_id),
                 }
             )
             if len(selected) == limit:
                 return selected
-    raise RuntimeError(f"Only {len(selected)} unique datasets found; need {limit}.")
+
+    # Fill any remaining slots from active OpenML classification tasks. This
+    # is deterministic and only used if the curated-suite union has < limit
+    # unique datasets after de-duplication.
+    for dataset_id in sorted(preferred_task_by_dataset):
+        dataset_id = int(dataset_id)
+        if dataset_id in seen_datasets:
+            continue
+        selected.append(
+            {
+                "suite_id": 0,
+                "suite": "OpenML_active_classification_fill",
+                "task_id": int(preferred_task_by_dataset[dataset_id]),
+                "dataset_id": dataset_id,
+            }
+        )
+        seen_datasets.add(dataset_id)
+        if len(selected) == limit:
+            return selected
+
+    raise RuntimeError(
+        f"Only {len(selected)} unique active classification datasets found; "
+        f"need {limit}."
+    )
 
 
 def stratified_cap(
