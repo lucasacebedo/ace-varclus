@@ -1,9 +1,12 @@
 mod binning;
 mod categorical;
+mod clustering;
+mod collapse;
 mod cpu;
 mod encoding;
 mod gpu;
 mod optimal;
+mod selection;
 
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
@@ -459,6 +462,64 @@ fn optimal_binary_woe<'py>(
     Ok(dict)
 }
 
+
+#[pyfunction]
+#[pyo3(signature = (
+    matrix,
+    max_second_eigenvalue=None,
+    proportion=None,
+    max_clusters=None,
+    quality="balanced",
+    component="principal"
+))]
+fn cluster_partition_native(
+    matrix: PyReadonlyArray2<'_, f64>,
+    max_second_eigenvalue: Option<f64>,
+    proportion: Option<f64>,
+    max_clusters: Option<usize>,
+    quality: &str,
+    component: &str,
+) -> PyResult<Vec<Vec<usize>>> {
+    if matrix.shape().len() != 2 || matrix.shape()[0] != matrix.shape()[1] {
+        return Err(PyValueError::new_err(
+            "matrix must be a square two-dimensional array",
+        ));
+    }
+    let width = matrix.shape()[0];
+    let values = matrix.as_slice().map_err(|_| {
+        PyValueError::new_err("matrix must be C-contiguous")
+    })?;
+    let quality = match quality {
+        "fast" => clustering::Quality::Fast,
+        "balanced" => clustering::Quality::Balanced,
+        "exact" => clustering::Quality::Exact,
+        _ => {
+            return Err(PyValueError::new_err(
+                "quality must be 'fast', 'balanced', or 'exact'",
+            ));
+        }
+    };
+    let component = match component {
+        "principal" => clustering::Component::Principal,
+        "centroid" => clustering::Component::Centroid,
+        _ => {
+            return Err(PyValueError::new_err(
+                "component must be 'principal' or 'centroid'",
+            ));
+        }
+    };
+    clustering::cluster_partition(
+        values,
+        width,
+        max_second_eigenvalue,
+        proportion,
+        max_clusters,
+        quality,
+        component,
+    )
+    .map_err(PyRuntimeError::new_err)
+}
+
 #[pyfunction]
 fn correlation_gpu<'py>(
     py: Python<'py>,
@@ -494,6 +555,17 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(encode_binary_codes, module)?)?;
     module.add_function(wrap_pyfunction!(encode_multiclass_codes, module)?)?;
     module.add_function(wrap_pyfunction!(encode_regression_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(cluster_partition_native, module)?)?;
+    module.add_class::<collapse::CollapseProjectorNative>()?;
+    module.add_function(wrap_pyfunction!(
+        collapse::fit_collapse_projector,
+        module
+    )?)?;
+    module.add_class::<selection::IncrementalResidualState>()?;
+    module.add_function(wrap_pyfunction!(
+        selection::prepare_incremental_residual,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(correlation_gpu, module)?)?;
     Ok(())
 }

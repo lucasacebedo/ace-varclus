@@ -11,6 +11,7 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+faer = "0.24.4"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 numpy = "0.30.0"
 pollster = "1.0.1"

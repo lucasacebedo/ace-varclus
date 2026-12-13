@@ -25,6 +25,8 @@ def test_rust_correlation_matches_python_reference():
     rust_model = cluster_variables(X, quality="fast", backend="rust")
 
     assert rust_model.backend == "rust"
+    assert rust_model.partition_backend == "rust"
+    assert python_model.partition_backend == "python"
     np.testing.assert_allclose(
         rust_model.correlation,
         python_model.correlation,
