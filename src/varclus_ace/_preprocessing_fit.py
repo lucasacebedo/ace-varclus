@@ -10,7 +10,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.utils.validation import validate_data
 
-from ._optimal_binning import fit_binary_optimal_woe, native_optimal_binning_available
+from ._optimal_binning import fit_binary_optimal_woe
 from ._preprocessing_types import _EPS, _MISSING, _FeatureState
 
 

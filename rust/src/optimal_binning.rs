@@ -114,38 +114,29 @@ pub struct OptimalBinningConfig<'a> {
     pub mode_target: bool,
 }
 
-fn linear_quantile(sorted: &[f64], quantile: f64) -> f64 {
-    if sorted.is_empty() {
-        return f64::NAN;
-    }
-    if sorted.len() == 1 {
-        return sorted[0];
-    }
-    let position = (sorted.len() - 1) as f64 * quantile.clamp(0.0, 1.0);
-    let left_index = position.floor() as usize;
-    let right_index = position.ceil() as usize;
-    if left_index == right_index {
-        return sorted[left_index];
-    }
-    let gamma = position - left_index as f64;
-    let left = sorted[left_index];
-    let right = sorted[right_index];
-    if gamma >= 0.5 {
-        right - (right - left) * (1.0 - gamma)
-    } else {
-        left + (right - left) * gamma
-    }
-}
-
 fn quantile_edges(sorted: &[f64], requested: usize) -> Vec<f64> {
     if sorted.len() < 2 || requested <= 1 || sorted[0] == sorted[sorted.len() - 1] {
         return Vec::new();
     }
+
+    // Rank boundaries rather than interpolated quantiles. Every cut lies
+    // strictly between two observed distinct values, so sparse/discrete
+    // variables cannot manufacture empty prebins between observed levels.
     let mut edges = Vec::with_capacity(requested.saturating_sub(1));
-    for index in 1..requested {
-        let value = linear_quantile(sorted, index as f64 / requested as f64);
-        if value.is_finite() {
-            edges.push(value);
+    for bin in 1..requested {
+        let position = (bin * sorted.len()) / requested;
+        if position == 0 || position >= sorted.len() {
+            continue;
+        }
+        let left = sorted[position - 1];
+        let right = sorted[position];
+        if left < right {
+            let midpoint = left + (right - left) * 0.5;
+            if midpoint.is_finite() {
+                edges.push(midpoint);
+            } else {
+                edges.push(left);
+            }
         }
     }
     edges.sort_by(f64::total_cmp);
