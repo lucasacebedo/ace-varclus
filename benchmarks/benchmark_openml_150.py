@@ -21,7 +21,7 @@ import pandas as pd
 from fastbinning import NumericalBinning
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import balanced_accuracy_score, roc_auc_score
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold, train_test_split
 from sklearn.preprocessing import LabelEncoder
 from sklearn.utils.multiclass import type_of_target
 
@@ -156,13 +156,38 @@ def compare_fastbinning_real(
         if np.nanmin(train) == np.nanmax(train):
             continue
 
-        fb = NumericalBinning(max_bins=8, min_bin_pct=0.01, max_bin_pct=0.50)
+        # Match ACE's leakage-safe fit_transform semantics: five training-only
+        # folds plus a final full-training fit used for the untouched OpenML
+        # holdout. Runtime therefore compares equivalent work.
+        splitter = StratifiedKFold(
+            n_splits=5,
+            shuffle=True,
+            random_state=seed,
+        )
         started = time.perf_counter()
+        for fold_train, fold_valid in splitter.split(train, y_train):
+            fold_model = NumericalBinning(
+                max_bins=10,
+                min_bin_pct=0.01,
+                max_bin_pct=0.50,
+            )
+            fold_model.fit(
+                np.ascontiguousarray(train[fold_train], dtype=np.float64),
+                np.ascontiguousarray(y_train[fold_train], dtype=np.int32),
+            )
+            fold_model.transform(
+                np.ascontiguousarray(train[fold_valid], dtype=np.float64)
+            )
+        fb = NumericalBinning(
+            max_bins=10,
+            min_bin_pct=0.01,
+            max_bin_pct=0.50,
+        )
         fb.fit(
             np.ascontiguousarray(train, dtype=np.float64),
             np.ascontiguousarray(y_train, dtype=np.int32),
         )
-        fast_seconds = time.perf_counter() - started
+        fast_oof_seconds = time.perf_counter() - started
         fast_test = np.asarray(
             fb.transform(np.ascontiguousarray(test, dtype=np.float64)),
             dtype=np.float64,
@@ -170,15 +195,17 @@ def compare_fastbinning_real(
         fast_auc = binary_auc(y_test, fast_test)
 
         ace = MixedDataEncoder(
+            max_bins=10,
             numeric_binning="optimal",
             optimization="auto",
+            cv=5,
             integer_as_categorical=False,
             n_jobs=1,
             random_state=seed,
         )
         started = time.perf_counter()
         ace.fit_transform(pd.DataFrame({name: train}), y_train)
-        ace_seconds = time.perf_counter() - started
+        ace_oof_seconds = time.perf_counter() - started
         ace_test = ace.transform(pd.DataFrame({name: test}))[:, 0]
         ace_auc = binary_auc(y_test, ace_test)
         diag = ace.feature_diagnostics().iloc[0]
@@ -186,10 +213,10 @@ def compare_fastbinning_real(
         comparisons.append(
             {
                 "feature": str(name),
-                "fast_seconds": float(fast_seconds),
-                "ace_seconds": float(ace_seconds),
+                "fast_oof_seconds": float(fast_oof_seconds),
+                "ace_oof_seconds": float(ace_oof_seconds),
                 "ace_vs_fast_time_ratio": float(
-                    ace_seconds / max(fast_seconds, 1e-12)
+                    ace_oof_seconds / max(fast_oof_seconds, 1e-12)
                 ),
                 "fast_auc": float(fast_auc),
                 "ace_auc": float(ace_auc),
