@@ -118,8 +118,27 @@ jobs:
             echo '```'
           } > rust-comment.md
           gh pr comment ${{ github.event.pull_request.number }} --body-file rust-comment.md
-      - if: success()
-        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy
+        if: success()
+        id: clippy
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings 2>&1 | tee clippy.log
+      - name: Report Clippy failure
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo '### Rust Clippy output'
+            echo
+            echo '~~~text'
+            tail -n 160 clippy.log
+            echo '~~~'
+          } > clippy-comment.md
+          gh pr comment ${{ github.event.pull_request.number }} --body-file clippy-comment.md
 
 
   rust-msrv:
