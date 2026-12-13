@@ -22,7 +22,6 @@ import numpy as np
 import openml
 import pandas as pd
 import truststore
-from fastbinning import NumericalBinning
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 
@@ -186,6 +185,8 @@ def fastbinning_oof(
     y: np.ndarray,
     fold_ids: np.ndarray,
 ) -> tuple[np.ndarray, float]:
+    from fastbinning import NumericalBinning
+
     oof = np.empty(len(y), dtype=np.float64)
     started = time.perf_counter()
     for fold in range(int(fold_ids.max()) + 1):

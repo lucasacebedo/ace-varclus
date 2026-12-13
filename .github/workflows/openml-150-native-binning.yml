@@ -50,9 +50,9 @@ jobs:
         with:
           name: ace-wheel
           path: dist
-      - name: Install benchmark dependencies
+      - name: Install discovery dependencies
         run: |
-          python -m pip install "numpy>=2.5.5,<3" "pandas>=3.1.2,<4" "scikit-learn>=1.9.1,<2" "scipy>=1.18.1,<2" "joblib>=1.6.0,<2" "openml>=0.15,<1" "truststore>=0.10.5,<1" "fastbinning==0.0.4"
+          python -m pip install "numpy>=2.5.5,<3" "pandas>=3.1.2,<4" "scikit-learn>=1.9.1,<2" "scipy>=1.18.1,<2" "joblib>=1.6.0,<2" "openml>=0.15,<1" "truststore>=0.10.5,<1"
           python -m pip install --no-deps dist/*.whl
       - name: Discover and freeze 150 real OpenML datasets
         run: |
@@ -91,9 +91,13 @@ jobs:
         with:
           name: openml-150-suite
           path: .
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.100.1
       - name: Install benchmark dependencies
         run: |
-          python -m pip install "numpy>=2.5.5,<3" "pandas>=3.1.2,<4" "scikit-learn>=1.9.1,<2" "scipy>=1.18.1,<2" "joblib>=1.6.0,<2" "openml>=0.15,<1" "truststore>=0.10.5,<1" "fastbinning==0.0.4"
+          python -m pip install "numpy>=2.5.5,<3" "pandas>=3.1.2,<4" "scikit-learn>=1.9.1,<2" "scipy>=1.18.1,<2" "joblib>=1.6.0,<2" "openml>=0.15,<1" "truststore>=0.10.5,<1"
+          python -m pip install fastbinning==0.0.4 || python -m pip install "git+https://github.com/hanacardData/fastbinning.git@main"
           python -m pip install --no-deps dist/*.whl
       - name: Run real-data shard
         env:
