@@ -1,5 +1,10 @@
 name: openml-150-native-binning
 
+concurrency:
+  group: openml150-${{ github.ref }}
+  cancel-in-progress: true
+
+
 permissions:
   contents: read
   pull-requests: write

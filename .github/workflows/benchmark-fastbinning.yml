@@ -1,5 +1,10 @@
 name: benchmark-fastbinning
 
+concurrency:
+  group: fastbinning-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+
 permissions:
   contents: read
   pull-requests: write
