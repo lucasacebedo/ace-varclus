@@ -295,7 +295,6 @@ def benchmark_dataset(dataset_id: int, max_rows: int, seed: int) -> dict:
         numeric_binning="optimal",
         optimization="balanced",
         integer_as_categorical=False,
-        optimal_screening_threshold=0.0,
         cv=5,
         n_jobs=1,
         random_state=seed,
