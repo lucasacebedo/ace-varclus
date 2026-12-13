@@ -2,6 +2,7 @@ name: openml-150-native-binning
 
 permissions:
   contents: read
+  pull-requests: write
 
 on:
   pull_request:
@@ -166,3 +167,28 @@ jobs:
           name: openml-150-summary
           path: openml-150-summary.json
           retention-days: 90
+      - name: Comment OpenML-150 summary
+        if: always() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -f openml-150-summary.json ]; then
+            python - <<'PY' > openml-comment.md
+          import json
+          r=json.load(open("openml-150-summary.json"))
+          print("## OpenML-150 real-data binning gate")
+          print()
+          print(f"- Datasets: **{r['datasets_ok']}/{r['datasets_total']} OK**, {r['datasets_error']} errors")
+          print(f"- Median ACE/fastbinning runtime: **{r['median_runtime_ratio_ace_vs_fast']:.3f}x**")
+          print(f"- Median OOF AUC delta ACE-fastbinning: **{r['median_dataset_delta_auc']:+.6f}**")
+          print(f"- Share within -0.002 AUC: **{100*r['share_datasets_ace_not_worse_002_auc']:.1f}%**")
+          print(f"- Share ACE at least as fast: **{100*r['share_datasets_ace_at_least_as_fast']:.1f}%**")
+          print(f"- Native-path share: **{100*r['mean_native_share']:.1f}%**")
+          if r["errors"]:
+              print()
+              print(f"First errors: {r['errors'][:5]}")
+          PY
+            gh pr comment "$PR" --body-file openml-comment.md
+          fi

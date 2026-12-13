@@ -68,8 +68,8 @@ def _eligible_metadata(frame: pd.DataFrame) -> pd.DataFrame:
         rows.between(500, 300_000, inclusive="both")
         & features.between(2, 2_000, inclusive="both")
         & classes.eq(2)
-        & minority.fillna(0).ge(20)
-        & majority.fillna(0).ge(20)
+        & (minority.isna() | minority.ge(20))
+        & (majority.isna() | majority.ge(20))
         & ~names.str.contains(EXCLUDE_NAME, regex=True, na=False)
     )
     eligible = frame.loc[mask].copy()
@@ -154,9 +154,12 @@ def load_dataset(dataset_id: int) -> tuple[pd.DataFrame, np.ndarray, dict]:
     numeric: dict[str, pd.Series] = {}
     for column in X.columns:
         converted = pd.to_numeric(X[column], errors="coerce")
-        finite = np.isfinite(converted.to_numpy(dtype=np.float64))
-        if finite.mean() >= 0.80 and converted.nunique(dropna=True) >= 8:
-            numeric[str(column)] = converted
+        raw = converted.to_numpy(dtype=np.float64)
+        finite = np.isfinite(raw)
+        if finite.mean() >= 0.80:
+            normalized = converted.mask(~finite, np.nan)
+            if normalized.nunique(dropna=True) >= 8:
+                numeric[str(column)] = normalized
 
     if len(numeric) < 2:
         raise ValueError("fewer than two usable numeric features")
@@ -222,11 +225,45 @@ def make_folds(y: np.ndarray, seed: int) -> np.ndarray:
     return fold_ids
 
 
+
+def stratified_subsample_indices(y: np.ndarray, size: int, seed: int) -> np.ndarray:
+    if size >= len(y):
+        return np.arange(len(y), dtype=np.int64)
+    rng = np.random.default_rng(seed)
+    classes, inverse, counts = np.unique(y, return_inverse=True, return_counts=True)
+    raw = size * counts.astype(np.float64) / float(len(y))
+    take = np.minimum(np.floor(raw).astype(np.int64), counts)
+    # Guarantee representation of every class when the budget allows it.
+    if size >= len(classes):
+        take = np.maximum(take, 1)
+    while int(take.sum()) > size:
+        removable = np.flatnonzero(take > 1)
+        if removable.size == 0:
+            break
+        idx = int(removable[np.argmax(take[removable] - raw[removable])])
+        take[idx] -= 1
+    remainder = int(size - take.sum())
+    if remainder > 0:
+        order = np.argsort(-(raw - take))
+        for class_index in order:
+            if remainder <= 0:
+                break
+            available = int(counts[class_index] - take[class_index])
+            if available <= 0:
+                continue
+            add = min(available, remainder)
+            take[class_index] += add
+            remainder -= add
+    pieces = []
+    for class_index, n_take in enumerate(take):
+        candidates = np.flatnonzero(inverse == class_index)
+        pieces.append(rng.choice(candidates, size=int(n_take), replace=False))
+    return np.sort(np.concatenate(pieces)).astype(np.int64)
+
 def benchmark_dataset(dataset_id: int, max_rows: int, seed: int) -> dict:
     X, y, info = load_dataset(dataset_id)
     if len(X) > max_rows:
-        rng = np.random.default_rng(seed)
-        selected = np.sort(rng.choice(len(X), size=max_rows, replace=False))
+        selected = stratified_subsample_indices(y, max_rows, seed)
         X = X.iloc[selected].reset_index(drop=True)
         y = y[selected]
         info["rows"] = int(len(X))
