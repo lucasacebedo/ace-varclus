@@ -176,6 +176,41 @@ fn assign_numeric_edges<'py>(
     Ok(codes.into_pyarray(py))
 }
 
+
+#[pyfunction]
+#[pyo3(signature = (
+    values,
+    min_category_count,
+    rare_category_fraction,
+    max_categories,
+    missing_token,
+    rare_token
+))]
+fn fit_categorical_codes<'py>(
+    py: Python<'py>,
+    values: PyReadonlyArray1<'py, Py<PyAny>>,
+    min_category_count: usize,
+    rare_category_fraction: f64,
+    max_categories: usize,
+    missing_token: &str,
+    rare_token: &str,
+) -> PyResult<(Bound<'py, PyArray1<i32>>, Vec<String>)> {
+    let owned = categorical::extract_strings(py, values)?;
+    let result = py
+        .detach(|| {
+            categorical::rank_codes(
+                &owned,
+                min_category_count,
+                rare_category_fraction,
+                max_categories,
+                missing_token,
+                rare_token,
+            )
+        })
+        .map_err(PyValueError::new_err)?;
+    Ok((result.codes.into_pyarray(py), result.categories))
+}
+
 #[pyfunction]
 #[pyo3(signature = (values, categories, rare_token))]
 fn assign_categorical_codes<'py>(
@@ -450,6 +485,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(numeric_bin_codes, module)?)?;
     module.add_function(wrap_pyfunction!(assign_numeric_edges, module)?)?;
     module.add_function(wrap_pyfunction!(assign_categorical_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(fit_categorical_codes, module)?)?;
     module.add_function(wrap_pyfunction!(optimal_binary_woe, module)?)?;
     module.add_function(wrap_pyfunction!(encode_binary_codes, module)?)?;
     module.add_function(wrap_pyfunction!(encode_multiclass_codes, module)?)?;

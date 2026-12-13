@@ -108,26 +108,30 @@ def categorical_codes_rust(
     rare_category_fraction: float,
     max_categories: int,
 ) -> tuple[np.ndarray, dict[str, int], int]:
-    """Rank with pandas, then assign codes in Rust.
+    """Count, rank, pool, and assign categorical levels in Rust.
 
-    ``value_counts`` plus ``sort_values`` decides tied frequencies, and that
-    order changes with the pandas build. Counting the levels again in Rust
-    kept a different slice of a tie, so the native kernel only walks the rows.
+    Frequency ties are deterministic across platforms: count descending, then
+    lexical value ascending. Python only normalizes pandas missing/string values
+    before handing one contiguous object array to the native engine.
     """
     if _native is None:
         raise RuntimeError("native extension is not installed")
     if not isinstance(series, pd.Series):
         series = pd.Series(series)
     normalized = series.astype("string").fillna(_MISSING)
-    mapping = _categorical_mapping(
-        normalized,
-        min_category_count=min_category_count,
-        rare_category_fraction=rare_category_fraction,
-        max_categories=max_categories,
-        n_rows=len(series),
+    array = np.ascontiguousarray(
+        normalized.to_numpy(dtype=object, copy=False),
+        dtype=object,
     )
-    array = np.ascontiguousarray(normalized.to_numpy(dtype=object, copy=False), dtype=object)
-    codes = _native.assign_categorical_codes(array, list(mapping), _RARE)
+    codes, categories = _native.fit_categorical_codes(
+        array,
+        int(min_category_count),
+        float(rare_category_fraction),
+        int(max_categories),
+        _MISSING,
+        _RARE,
+    )
+    mapping = {str(value): index for index, value in enumerate(categories)}
     return np.asarray(codes, dtype=np.int32), mapping, len(mapping)
 
 
