@@ -55,16 +55,36 @@ def _categorical_mapping(
     max_categories: int,
     n_rows: int,
 ) -> dict[str, int]:
-    """Keep the pandas ranking, including its platform-specific frequency ties."""
+    """Build the deterministic categorical mapping used by the Rust kernel.
+
+    Categories rank by frequency descending, then lexical value ascending.
+    This removes pandas-build-dependent tie ordering while preserving missing
+    and rare pooling semantics.
+    """
     counts = normalized.value_counts(dropna=False)
     minimum = max(min_category_count, int(ceil(rare_category_fraction * n_rows)))
-    keep = [value for value, count in counts.items() if count >= minimum or value == _MISSING]
+    ranked = sorted(
+        (
+            (str(value), int(count))
+            for value, count in counts.items()
+            if count >= minimum or str(value) == _MISSING
+        ),
+        key=lambda item: (-item[1], item[0]),
+    )
     max_explicit = max(1, max_categories - 1)
-    if len(keep) > max_explicit:
-        ranked = counts.loc[keep].sort_values(ascending=False)
-        keep = list(ranked.iloc[:max_explicit].index)
-        if _MISSING in counts.index and _MISSING not in keep:
+    keep = [value for value, _ in ranked[:max_explicit]]
+    if _MISSING in {str(value) for value in counts.index} and _MISSING not in keep:
+        if keep:
             keep[-1] = _MISSING
+        else:
+            keep = [_MISSING]
+        keep = [
+            value
+            for value, _ in sorted(
+                ((value, int(counts.loc[value])) for value in keep),
+                key=lambda item: (-item[1], item[0]),
+            )
+        ]
     has_rare = len(keep) < counts.size
     categories = list(dict.fromkeys(keep))
     if has_rare:

@@ -280,11 +280,7 @@ class _FitMixin:
                 )
             )
             screened = None
-            if (
-                use_optimal
-                and self.optimal_screening_threshold > 0
-                and not native_optimal_available()
-            ):
+            if use_optimal and self.optimal_screening_threshold > 0:
                 screening_bins = min(8, max(2, int(round(np.log2(max(finite.size, 2))))))
                 codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(
                     values,

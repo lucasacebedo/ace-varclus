@@ -175,7 +175,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         representatives_per_cluster: int | str = "auto",
         supervised_weight: float | str = "auto",
         complementarity_weight: float | str = "auto",
-        predictive_guardrail: bool = False,
+        predictive_guardrail: bool = True,
         quality: str = "auto",
         backend: str = "auto",
         component: str = "principal",
@@ -1037,13 +1037,11 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def _resolve_quality(self, n_features: int, n_samples: int | None = None) -> str:
         if self.quality != "auto":
             return self.quality
-        # classical variable clustering semantics are the default priority. Sampling already
-        # bounds row cost, so keep iterative reassignment for ordinary widths.
-        # Reserve the approximate fast path for genuinely ultra-wide matrices.
-        if n_features > 1024:
+        # Preserve the documented interactive planner: balanced quality for
+        # ordinary workloads, fast refinement for large row counts or wide
+        # feature spaces. Exact remains an explicit opt-in.
+        if (n_samples is not None and n_samples >= 25_000) or n_features > 128:
             return "fast"
-        if n_features <= 64:
-            return "exact"
         return "balanced"
 
     def _resolve_preprocessing_sample_size(
@@ -1148,7 +1146,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         # one-dimensional. Keep one representative by default. A second is
         # justified only when the final cluster is still structurally weak,
         # not merely because its second eigenvalue is moderately large.
-        if eigenvalue_2 > 0.95 or (
+        if eigenvalue_2 > 0.80 or (
             len(group) >= 8 and variance_proportion < 0.50
         ):
             return min(2, len(group))
