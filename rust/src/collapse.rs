@@ -10,6 +10,7 @@ use numpy::{
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyAny;
 
 const EPS: f64 = f64::EPSILON;
 
@@ -243,6 +244,44 @@ impl CollapseProjectorNative {
         }
         Ok(projected)
     }
+
+    fn transform_python_array(
+        &self,
+        encoded: &Bound<'_, PyAny>,
+    ) -> PyResult<(usize, Vec<f64>)> {
+        if let Ok(array) = encoded.extract::<PyReadonlyArray2<'_, f64>>() {
+            let shape = array.shape();
+            let rows = shape[0];
+            let cols = shape[1];
+            let projected = if let Ok(values) = array.as_slice() {
+                self.transform_impl(values, rows, cols)
+            } else {
+                let values: Vec<f64> = array.as_array().iter().copied().collect();
+                self.transform_impl(&values, rows, cols)
+            }
+            .map_err(PyRuntimeError::new_err)?;
+            return Ok((rows, projected));
+        }
+
+        if let Ok(array) = encoded.extract::<PyReadonlyArray2<'_, f32>>() {
+            let shape = array.shape();
+            let rows = shape[0];
+            let cols = shape[1];
+            let values: Vec<f64> = array
+                .as_array()
+                .iter()
+                .map(|&value| f64::from(value))
+                .collect();
+            let projected = self
+                .transform_impl(&values, rows, cols)
+                .map_err(PyRuntimeError::new_err)?;
+            return Ok((rows, projected));
+        }
+
+        Err(PyValueError::new_err(
+            "encoded transform matrix must be a two-dimensional float32 or float64 NumPy array",
+        ))
+    }
 }
 
 #[pymethods]
@@ -250,22 +289,9 @@ impl CollapseProjectorNative {
     fn transform<'py>(
         &self,
         py: Python<'py>,
-        encoded: PyReadonlyArray2<'py, f64>,
+        encoded: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        let shape = encoded.shape();
-        if shape.len() != 2 {
-            return Err(PyValueError::new_err(
-                "encoded transform matrix must be two-dimensional",
-            ));
-        }
-        let rows = shape[0];
-        let cols = shape[1];
-        let values = encoded.as_slice().map_err(|_| {
-            PyValueError::new_err("encoded transform matrix must be C-contiguous")
-        })?;
-        let projected = self
-            .transform_impl(values, rows, cols)
-            .map_err(PyRuntimeError::new_err)?;
+        let (rows, projected) = self.transform_python_array(encoded)?;
         let array = numpy::ndarray::Array2::from_shape_vec(
             (rows, self.columns.len()),
             projected,

@@ -4,7 +4,6 @@ concurrency:
   group: openml150-${{ github.ref }}
   cancel-in-progress: true
 
-
 permissions:
   contents: read
   pull-requests: write
@@ -15,6 +14,7 @@ on:
     paths:
       - "rust/src/**"
       - "src/varclus_ace/**"
+      - "benchmarks/build_openml_manifest.py"
       - "benchmarks/benchmark_openml_150.py"
       - ".github/workflows/openml-150.yml"
   workflow_dispatch:
@@ -38,7 +38,9 @@ jobs:
         run: |
           set -o pipefail
           python -m pip install "openml>=0.15"
-          python benchmarks/build_openml_manifest.py --limit 150 --output openml150_manifest.json 2>&1 | tee manifest.log
+          python benchmarks/build_openml_manifest.py \
+            --limit 150 \
+            --output openml150_manifest.json 2>&1 | tee manifest.log
       - name: Report manifest failure
         if: failure() && github.event_name == 'pull_request'
         shell: bash
@@ -89,13 +91,21 @@ jobs:
         run: |
           python -m pip install -U pip
           python -m pip install dist/*.whl
-          python -m pip install "openml>=0.15" "fastbinning==0.0.4" || python -m pip install "openml>=0.15" "git+https://github.com/hanacardData/fastbinning.git@main"
+          python -m pip install "openml>=0.15" "fastbinning==0.0.4" || \
+            python -m pip install "openml>=0.15" "git+https://github.com/hanacardData/fastbinning.git@main"
       - name: Run real-data shard
         continue-on-error: true
         env:
           OPENML_CACHE_DIR: ${{ runner.temp }}/openml-cache
         run: |
-          python benchmarks/benchmark_openml_150.py             --limit 150             --manifest manifest/openml150_manifest.json             --shard-index ${{ matrix.shard }}             --shard-count 10             --max-rows 100000             --fast-features 5             --output-dir "benchmarks/results/openml150"
+          python benchmarks/benchmark_openml_150.py \
+            --limit 150 \
+            --manifest manifest/openml150_manifest.json \
+            --shard-index ${{ matrix.shard }} \
+            --shard-count 10 \
+            --max-rows 100000 \
+            --fast-features 5 \
+            --output-dir "benchmarks/results/openml150"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

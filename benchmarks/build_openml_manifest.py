@@ -20,6 +20,7 @@ def collect_tasks(limit: int) -> list[dict]:
     listing = openml.tasks.list_tasks(
         task_type=TaskType.SUPERVISED_CLASSIFICATION,
         size=10_000,
+        output_format="dataframe",
     )
     if "status" in listing.columns:
         active = listing["status"].astype(str).str.lower().eq("active")
