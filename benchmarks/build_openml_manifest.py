@@ -1,4 +1,4 @@
-"""Build the deterministic 150-dataset OpenML classification manifest."""
+"""Build a deterministic, resource-bounded 150-dataset OpenML manifest."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import argparse
 import json
 from pathlib import Path
 
+import numpy as np
 import openml
+import pandas as pd
 from openml.tasks import TaskType
 
 SUITES = (
@@ -16,7 +18,32 @@ SUITES = (
 )
 
 
-def collect_tasks(limit: int) -> list[dict]:
+def _find_column(frame: pd.DataFrame, candidates: tuple[str, ...]) -> str | None:
+    normalized = {str(column).lower(): str(column) for column in frame.columns}
+    for candidate in candidates:
+        match = normalized.get(candidate.lower())
+        if match is not None:
+            return match
+    return None
+
+
+def _finite_number(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def collect_tasks(
+    limit: int,
+    *,
+    min_instances: int,
+    max_instances: int,
+    max_features: int,
+    max_raw_cells: int,
+    min_minority_class: int,
+) -> list[dict]:
     listing = openml.tasks.list_tasks(
         task_type=TaskType.SUPERVISED_CLASSIFICATION,
         size=10_000,
@@ -36,23 +63,108 @@ def collect_tasks(limit: int) -> list[dict]:
             f"Unexpected OpenML task-list columns: {list(listing.columns)}"
         )
 
+    instances_col = _find_column(
+        listing,
+        ("NumberOfInstances", "number_instances", "n_instances"),
+    )
+    features_col = _find_column(
+        listing,
+        ("NumberOfFeatures", "number_features", "n_features"),
+    )
+    minority_col = _find_column(
+        listing,
+        ("MinorityClassSize", "minority_class_size"),
+    )
+    if instances_col is None or features_col is None:
+        raise RuntimeError(
+            "OpenML task listing did not include NumberOfInstances and "
+            "NumberOfFeatures, which are required for a memory-bounded suite."
+        )
+
     listing = listing.copy()
     listing[task_col] = listing[task_col].astype(int)
     listing[data_col] = listing[data_col].astype(int)
 
-    # If multiple classification tasks exist for one dataset, prefer the
-    # smallest task id for deterministic reproducibility.
-    listing = listing.sort_values([data_col, task_col], kind="stable")
-    preferred_task_by_dataset = (
-        listing.drop_duplicates(data_col, keep="first")
-        .set_index(data_col)[task_col]
-        .to_dict()
-    )
-    dataset_by_task = (
-        listing.drop_duplicates(task_col, keep="first")
-        .set_index(task_col)[data_col]
-        .to_dict()
-    )
+    eligible_rows: list[dict] = []
+    rejected = {
+        "missing_size": 0,
+        "too_small": 0,
+        "too_many_rows": 0,
+        "too_many_features": 0,
+        "too_many_cells": 0,
+        "rare_class": 0,
+    }
+    for record in listing.to_dict(orient="records"):
+        instances = _finite_number(record.get(instances_col))
+        features = _finite_number(record.get(features_col))
+        minority = (
+            _finite_number(record.get(minority_col))
+            if minority_col is not None
+            else None
+        )
+        if instances is None or features is None:
+            rejected["missing_size"] += 1
+            continue
+        instances_i = int(instances)
+        features_i = int(features)
+        raw_cells = instances_i * max(features_i, 1)
+        if instances_i < min_instances:
+            rejected["too_small"] += 1
+            continue
+        if instances_i > max_instances:
+            rejected["too_many_rows"] += 1
+            continue
+        if features_i > max_features:
+            rejected["too_many_features"] += 1
+            continue
+        if raw_cells > max_raw_cells:
+            rejected["too_many_cells"] += 1
+            continue
+        if minority is not None and minority < min_minority_class:
+            rejected["rare_class"] += 1
+            continue
+        eligible_rows.append(
+            {
+                **record,
+                "_instances": instances_i,
+                "_features": features_i,
+                "_raw_cells": raw_cells,
+                "_minority": None if minority is None else int(minority),
+            }
+        )
+
+    eligible = pd.DataFrame(eligible_rows)
+    if eligible.empty:
+        raise RuntimeError(
+            f"No classification tasks satisfy the resource limits: {rejected}"
+        )
+
+    # If multiple active classification tasks exist for one dataset, prefer
+    # the smallest task id for deterministic reproducibility.
+    eligible = eligible.sort_values([data_col, task_col], kind="stable")
+    preferred = eligible.drop_duplicates(data_col, keep="first")
+    preferred_by_dataset = {
+        int(row[data_col]): row
+        for row in preferred.to_dict(orient="records")
+    }
+    row_by_task = {
+        int(row[task_col]): row
+        for row in eligible.drop_duplicates(task_col, keep="first").to_dict(
+            orient="records"
+        )
+    }
+
+    def specification(row: dict, suite_id: int, suite_name: str) -> dict:
+        return {
+            "suite_id": int(suite_id),
+            "suite": suite_name,
+            "task_id": int(row[task_col]),
+            "dataset_id": int(row[data_col]),
+            "manifest_instances": int(row["_instances"]),
+            "manifest_features": int(row["_features"]),
+            "manifest_raw_cells": int(row["_raw_cells"]),
+            "manifest_minority_class": row["_minority"],
+        }
 
     selected: list[dict] = []
     seen_datasets: set[int] = set()
@@ -60,61 +172,67 @@ def collect_tasks(limit: int) -> list[dict]:
     for suite_id, suite_name in SUITES:
         suite = openml.study.get_suite(suite_id)
         for task_id in map(int, suite.tasks):
-            dataset_id = dataset_by_task.get(task_id)
-            if dataset_id is None or dataset_id in seen_datasets:
+            row = row_by_task.get(task_id)
+            if row is None:
+                continue
+            dataset_id = int(row[data_col])
+            if dataset_id in seen_datasets:
                 continue
             seen_datasets.add(dataset_id)
-            selected.append(
-                {
-                    "suite_id": int(suite_id),
-                    "suite": suite_name,
-                    "task_id": int(task_id),
-                    "dataset_id": int(dataset_id),
-                }
-            )
+            selected.append(specification(row, suite_id, suite_name))
             if len(selected) == limit:
                 return selected
 
-    # Fill any remaining slots from active OpenML classification tasks. This
-    # is deterministic and only used if the curated-suite union has < limit
-    # unique datasets after de-duplication.
-    for dataset_id in sorted(preferred_task_by_dataset):
-        dataset_id = int(dataset_id)
+    # Fill remaining slots from eligible active classification tasks only.
+    # The ordering is deterministic and independent of benchmark outcomes.
+    for dataset_id in sorted(preferred_by_dataset):
         if dataset_id in seen_datasets:
             continue
         selected.append(
-            {
-                "suite_id": 0,
-                "suite": "OpenML_active_classification_fill",
-                "task_id": int(preferred_task_by_dataset[dataset_id]),
-                "dataset_id": dataset_id,
-            }
+            specification(
+                preferred_by_dataset[dataset_id],
+                0,
+                "OpenML_active_classification_fill",
+            )
         )
         seen_datasets.add(dataset_id)
         if len(selected) == limit:
             return selected
 
     raise RuntimeError(
-        f"Only {len(selected)} unique active classification datasets found; "
-        f"need {limit}."
+        f"Only {len(selected)} eligible unique classification datasets found; "
+        f"need {limit}. Rejections: {rejected}"
     )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=150)
+    parser.add_argument("--min-instances", type=int, default=100)
+    parser.add_argument("--max-instances", type=int, default=1_000_000)
+    parser.add_argument("--max-features", type=int, default=5_000)
+    parser.add_argument("--max-raw-cells", type=int, default=50_000_000)
+    parser.add_argument("--min-minority-class", type=int, default=10)
     parser.add_argument(
         "--output",
         type=Path,
         default=Path("openml150_manifest.json"),
     )
     args = parser.parse_args()
-    tasks = collect_tasks(args.limit)
+    constraints = {
+        "min_instances": int(args.min_instances),
+        "max_instances": int(args.max_instances),
+        "max_features": int(args.max_features),
+        "max_raw_cells": int(args.max_raw_cells),
+        "min_minority_class": int(args.min_minority_class),
+    }
+    tasks = collect_tasks(args.limit, **constraints)
     payload = {
         "suite_order": [
             {"id": suite_id, "name": name}
             for suite_id, name in SUITES
         ],
+        "resource_constraints": constraints,
         "datasets": tasks,
     }
     args.output.write_text(
@@ -128,6 +246,10 @@ def main() -> int:
                 "unique_datasets": len(tasks),
                 "first_dataset_id": tasks[0]["dataset_id"],
                 "last_dataset_id": tasks[-1]["dataset_id"],
+                "max_manifest_raw_cells": max(
+                    task["manifest_raw_cells"] for task in tasks
+                ),
+                "constraints": constraints,
             },
             indent=2,
         )
