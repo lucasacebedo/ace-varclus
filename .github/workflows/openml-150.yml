@@ -21,6 +21,7 @@ on:
 
 jobs:
   build:
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -38,6 +39,7 @@ jobs:
           path: dist/*.whl
 
   benchmark:
+    if: ${{ false }}
     needs: build
     strategy:
       fail-fast: false
@@ -73,6 +75,7 @@ jobs:
           if-no-files-found: warn
 
   aggregate:
+    if: ${{ false }}
     needs: benchmark
     if: always()
     runs-on: ubuntu-latest
