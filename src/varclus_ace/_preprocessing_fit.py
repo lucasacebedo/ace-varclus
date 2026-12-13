@@ -10,7 +10,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.utils.validation import validate_data
 
-from ._optimal_binning import fit_binary_optimal_woe
+from ._optimal_binning import fit_binary_optimal_woe, native_optimal_available
 from ._preprocessing_types import _EPS, _MISSING, _FeatureState
 
 
@@ -275,7 +275,11 @@ class _FitMixin:
                 and float(np.min(finite)) != float(np.max(finite))
             )
             screened = None
-            if use_optimal and self.optimal_screening_threshold > 0:
+            if (
+                use_optimal
+                and self.optimal_screening_threshold > 0
+                and not native_optimal_available()
+            ):
                 screening_bins = min(8, max(2, int(round(np.log2(max(finite.size, 2))))))
                 codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(
                     values,
@@ -379,6 +383,13 @@ class _FitMixin:
                         "min_bin_fraction": float(result["min_bin_fraction"]),
                         "min_events": int(result["min_events"]),
                         "min_nonevents": int(result["min_nonevents"]),
+                        "guardrails_relaxed": bool(
+                            result.get("guardrails_relaxed", False)
+                        ),
+                        "binning_trend": str(result.get("trend", "none")),
+                        "binning_engine": str(
+                            result.get("engine", "python_reference")
+                        ),
                     },
                 )
                 oof = np.asarray(result["oof"], dtype=np.float64)

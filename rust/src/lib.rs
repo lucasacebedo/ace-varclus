@@ -2,12 +2,14 @@ mod binning;
 mod categorical;
 mod cpu;
 mod gpu;
+mod optimal;
 
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 type NumericBinResult<'py> = PyResult<(
     Bound<'py, PyArray1<i32>>,
@@ -97,6 +99,113 @@ fn assign_categorical_codes<'py>(
     categorical::assign_codes(py, values, categories, rare_token)
 }
 
+
+#[pyfunction]
+#[pyo3(signature = (
+    values,
+    y,
+    fold_ids,
+    candidate_bin_counts,
+    alphas,
+    woe_clip,
+    bin_penalty,
+    prebin_count,
+    has_missing,
+    min_bin_fraction,
+    min_events,
+    min_nonevents,
+    mode_target=false,
+    output_rows=None
+))]
+#[allow(clippy::too_many_arguments)]
+fn optimal_binary_woe<'py>(
+    py: Python<'py>,
+    values: PyReadonlyArray1<'py, f64>,
+    y: PyReadonlyArray1<'py, i8>,
+    fold_ids: PyReadonlyArray1<'py, i32>,
+    candidate_bin_counts: Vec<usize>,
+    alphas: Vec<f64>,
+    woe_clip: f64,
+    bin_penalty: f64,
+    prebin_count: usize,
+    has_missing: bool,
+    min_bin_fraction: f64,
+    min_events: usize,
+    min_nonevents: usize,
+    mode_target: bool,
+    output_rows: Option<PyReadonlyArray1<'py, i64>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let owned_values = values.as_slice()?.to_vec();
+    let owned_y = y.as_slice()?.to_vec();
+    let owned_folds = fold_ids.as_slice()?.to_vec();
+    let rows = match output_rows {
+        Some(rows) => {
+            let raw = rows.as_slice()?;
+            let mut converted = Vec::with_capacity(raw.len());
+            for &row in raw {
+                if row < 0 {
+                    return Err(PyValueError::new_err("output_rows cannot contain negative indices"));
+                }
+                let index = usize::try_from(row)
+                    .map_err(|_| PyValueError::new_err("output_rows index overflow"))?;
+                if index >= owned_values.len() {
+                    return Err(PyValueError::new_err("output_rows contains an out-of-range index"));
+                }
+                converted.push(index);
+            }
+            Some(converted)
+        }
+        None => None,
+    };
+
+    let result = py
+        .detach(|| {
+            optimal::fit_binary_optimal(
+                &owned_values,
+                &owned_y,
+                &owned_folds,
+                &candidate_bin_counts,
+                &alphas,
+                woe_clip,
+                bin_penalty,
+                prebin_count,
+                has_missing,
+                min_bin_fraction,
+                min_events,
+                min_nonevents,
+                mode_target,
+                rows.as_deref(),
+            )
+        })
+        .map_err(PyRuntimeError::new_err)?;
+
+    let dict = PyDict::new(py);
+    dict.set_item("edges", result.edges.into_pyarray(py))?;
+    dict.set_item("missing_bin_index", result.missing_bin_index)?;
+    dict.set_item("n_bins", result.n_bins)?;
+    dict.set_item("alpha", result.alpha)?;
+    dict.set_item("full_encoding", result.full_encoding.into_pyarray(py))?;
+    dict.set_item("unknown_encoding", vec![result.unknown_encoding].into_pyarray(py))?;
+    dict.set_item("oof", result.oof.into_pyarray(py))?;
+    dict.set_item("loss", result.loss)?;
+    dict.set_item("baseline_loss", result.baseline_loss)?;
+    dict.set_item("selection_loss", result.selection_loss)?;
+    dict.set_item("quality", result.quality)?;
+    dict.set_item("information_value", result.information_value)?;
+    dict.set_item("prebins", result.prebins)?;
+    dict.set_item("merge_steps", result.merge_steps)?;
+    dict.set_item("fold_prebins_min", result.fold_prebins_min)?;
+    dict.set_item("fold_prebins_max", result.fold_prebins_max)?;
+    dict.set_item("candidate_bins", result.candidate_bins)?;
+    dict.set_item("min_bin_fraction", result.min_bin_fraction)?;
+    dict.set_item("min_events", result.min_events)?;
+    dict.set_item("min_nonevents", result.min_nonevents)?;
+    dict.set_item("guardrails_relaxed", result.guardrails_relaxed)?;
+    dict.set_item("trend", result.trend)?;
+    dict.set_item("engine", "rust_native_oof")?;
+    Ok(dict)
+}
+
 #[pyfunction]
 fn correlation_gpu<'py>(
     py: Python<'py>,
@@ -126,6 +235,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(correlation_cpu, module)?)?;
     module.add_function(wrap_pyfunction!(numeric_bin_codes, module)?)?;
     module.add_function(wrap_pyfunction!(assign_categorical_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(optimal_binary_woe, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_gpu, module)?)?;
     Ok(())
 }
