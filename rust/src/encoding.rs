@@ -4,11 +4,11 @@
 //! supervised preprocessing. Python keeps orchestration and a correctness
 //! fallback; production wheels execute these kernels in Rust.
 
-#[derive(Clone, Debug)]
 type BinaryBest = (f64, f64, f64, f64, Vec<f64>, Vec<f64>, Vec<f64>, f64);
 type MulticlassBest = (f64, f64, f64, f64, Vec<f64>, Vec<f64>, f64);
 type RegressionBest = (f64, f64, f64, f64, Vec<f64>, Vec<f64>);
 
+#[derive(Clone, Debug)]
 pub struct EncodingOutput {
     pub full: Vec<f64>,
     pub full_rows: usize,
