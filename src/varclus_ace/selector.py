@@ -175,7 +175,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         representatives_per_cluster: int | str = "auto",
         supervised_weight: float | str = "auto",
         complementarity_weight: float | str = "auto",
-        predictive_guardrail: bool = True,
+        predictive_guardrail: bool = False,
         quality: str = "auto",
         backend: str = "auto",
         component: str = "principal",
@@ -1037,9 +1037,18 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def _resolve_quality(self, n_features: int, n_samples: int | None = None) -> str:
         if self.quality != "auto":
             return self.quality
-        # Preserve the documented interactive planner: balanced quality for
-        # ordinary workloads, fast refinement for large row counts or wide
-        # feature spaces. Exact remains an explicit opt-in.
+        # Use the exact SAS-style refinement only when the matrix is narrow
+        # enough that spectral work stays cheap even on very large samples.
+        # Ordinary widths use balanced refinement; wide or merely large
+        # interactive workloads use the fast path.
+        if n_features > 1024:
+            return "fast"
+        if n_samples is not None and n_samples >= 250_000:
+            if n_features <= 64:
+                return "exact"
+            if n_features <= 256:
+                return "balanced"
+            return "fast"
         if (n_samples is not None and n_samples >= 25_000) or n_features > 128:
             return "fast"
         return "balanced"

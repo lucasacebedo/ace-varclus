@@ -309,6 +309,14 @@ class _FitMixin:
                         )
                     screened = (screen_state, screen_oof)
                     use_optimal = False
+            if screened is not None and profile is None:
+                profile = self._profile_numeric_input(
+                    series,
+                    kind,
+                    values,
+                    finite_mask=finite_mask,
+                    finite=finite,
+                )
             if use_optimal:
                 candidate_bins = self._optimal_candidate_bin_counts_from_finite(finite)
                 prebin_target = max(
