@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
-from varclus_ace import MixedDataEncoder
+from varclus_ace import MixedDataEncoder, native_available
 
 
 def _binary_frame(n=600, seed=7):
@@ -42,6 +42,46 @@ def test_binary_mixed_data_is_finite_and_grouped():
     assert set(diagnostics["kind"]) == {"numerical", "categorical"}
     assert diagnostics.loc[diagnostics.feature == "age", "missing_bin"].item()
     assert "oof_predictive_gain" in diagnostics.columns
+
+
+
+def test_native_supervised_encoders_cover_categorical_binary_multiclass_and_regression():
+    if not native_available():
+        pytest.skip("native extension is not installed")
+
+    X, y = _binary_frame(n=500, seed=711)
+    binary = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=711)
+    binary.fit_transform(X, y)
+    binary_diag = binary.feature_diagnostics()
+    categorical = binary_diag.loc[binary_diag["kind"].eq("categorical")]
+    assert len(categorical) > 0
+    assert categorical["native_supervised_encoding"].fillna(False).all()
+
+    rng = np.random.default_rng(712)
+    multi_X = pd.DataFrame(
+        {
+            "cat": rng.choice(["a", "b", "c", "d"], size=600),
+            "cat2": rng.choice(["x", "y", "z"], size=600),
+        }
+    )
+    multi_y = rng.integers(0, 3, size=600)
+    multi = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=712)
+    multi.fit_transform(multi_X, multi_y)
+    assert multi.feature_diagnostics()["native_supervised_encoding"].fillna(False).all()
+
+    reg_X = pd.DataFrame(
+        {
+            "cat": rng.choice(["low", "mid", "high"], size=600),
+            "cat2": rng.choice(["north", "south"], size=600),
+        }
+    )
+    reg_y = (
+        (reg_X["cat"] == "high").to_numpy(dtype=float)
+        + rng.normal(scale=0.2, size=600)
+    )
+    reg = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=713)
+    reg.fit_transform(reg_X, reg_y)
+    assert reg.feature_diagnostics()["native_supervised_encoding"].fillna(False).all()
 
 
 def test_unseen_categories_and_new_missing_values_are_neutral_and_finite():

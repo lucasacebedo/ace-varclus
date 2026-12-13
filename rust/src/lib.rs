@@ -3,6 +3,7 @@ mod categorical;
 mod cpu;
 mod gpu;
 mod optimal_binning;
+mod supervised;
 
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
@@ -180,6 +181,132 @@ fn optimal_woe_binary<'py>(
     Ok(output)
 }
 
+
+#[pyfunction]
+#[pyo3(signature = (codes, y, fold_ids, n_bins, alphas, woe_clip, mode_target=false))]
+fn supervised_binary_codes<'py>(
+    py: Python<'py>,
+    codes: PyReadonlyArray1<'py, i32>,
+    y: PyReadonlyArray1<'py, i8>,
+    fold_ids: PyReadonlyArray1<'py, i32>,
+    n_bins: usize,
+    alphas: Vec<f64>,
+    woe_clip: f64,
+    mode_target: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let owned_codes = codes.as_slice()?.to_vec();
+    let owned_y = y.as_slice()?.to_vec();
+    let owned_folds = fold_ids.as_slice()?.to_vec();
+    let result = py
+        .detach(|| {
+            supervised::fit_binary_codes(
+                &owned_codes,
+                &owned_y,
+                &owned_folds,
+                n_bins,
+                &alphas,
+                woe_clip,
+                mode_target,
+            )
+        })
+        .map_err(PyRuntimeError::new_err)?;
+    let output = PyDict::new(py);
+    output.set_item("alpha", result.alpha)?;
+    output.set_item("full_encoding", result.full_encoding.into_pyarray(py))?;
+    output.set_item("unknown_encoding", vec![result.unknown_encoding].into_pyarray(py))?;
+    output.set_item("oof", result.oof.into_pyarray(py))?;
+    output.set_item("loss", result.loss)?;
+    output.set_item("baseline_loss", result.baseline_loss)?;
+    output.set_item("quality", result.quality)?;
+    output.set_item("information_value", result.information_value)?;
+    output.set_item("native", true)?;
+    Ok(output)
+}
+
+#[pyfunction]
+#[pyo3(signature = (codes, y, fold_ids, n_bins, alphas))]
+fn supervised_regression_codes<'py>(
+    py: Python<'py>,
+    codes: PyReadonlyArray1<'py, i32>,
+    y: PyReadonlyArray1<'py, f64>,
+    fold_ids: PyReadonlyArray1<'py, i32>,
+    n_bins: usize,
+    alphas: Vec<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let owned_codes = codes.as_slice()?.to_vec();
+    let owned_y = y.as_slice()?.to_vec();
+    let owned_folds = fold_ids.as_slice()?.to_vec();
+    let result = py
+        .detach(|| {
+            supervised::fit_regression_codes(
+                &owned_codes,
+                &owned_y,
+                &owned_folds,
+                n_bins,
+                &alphas,
+            )
+        })
+        .map_err(PyRuntimeError::new_err)?;
+    let output = PyDict::new(py);
+    output.set_item("alpha", result.alpha)?;
+    output.set_item("full_encoding", result.full_encoding.into_pyarray(py))?;
+    output.set_item("unknown_encoding", vec![result.unknown_encoding].into_pyarray(py))?;
+    output.set_item("oof", result.oof.into_pyarray(py))?;
+    output.set_item("loss", result.loss)?;
+    output.set_item("selection_loss", result.selection_loss)?;
+    output.set_item("baseline_loss", result.baseline_loss)?;
+    output.set_item("quality", result.quality)?;
+    output.set_item("raw_loss", result.raw_loss)?;
+    output.set_item("native", true)?;
+    Ok(output)
+}
+
+#[pyfunction]
+#[pyo3(signature = (codes, y, fold_ids, n_bins, n_classes, alphas, woe_clip))]
+fn supervised_multiclass_codes<'py>(
+    py: Python<'py>,
+    codes: PyReadonlyArray1<'py, i32>,
+    y: PyReadonlyArray1<'py, i32>,
+    fold_ids: PyReadonlyArray1<'py, i32>,
+    n_bins: usize,
+    n_classes: usize,
+    alphas: Vec<f64>,
+    woe_clip: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let owned_codes = codes.as_slice()?.to_vec();
+    let owned_y = y.as_slice()?.to_vec();
+    let owned_folds = fold_ids.as_slice()?.to_vec();
+    let result = py
+        .detach(|| {
+            supervised::fit_multiclass_codes(
+                &owned_codes,
+                &owned_y,
+                &owned_folds,
+                n_bins,
+                n_classes,
+                &alphas,
+                woe_clip,
+            )
+        })
+        .map_err(PyRuntimeError::new_err)?;
+    let output = PyDict::new(py);
+    output.set_item("alpha", result.alpha)?;
+    output.set_item("full_encoding", result.full_encoding.into_pyarray(py))?;
+    output.set_item(
+        "unknown_encoding",
+        vec![0.0_f64; result.n_classes].into_pyarray(py),
+    )?;
+    output.set_item("oof", result.oof.into_pyarray(py))?;
+    output.set_item("n_classes", result.n_classes)?;
+    output.set_item("loss", result.loss)?;
+    output.set_item("baseline_loss", result.baseline_loss)?;
+    output.set_item("quality", result.quality)?;
+    output.set_item("mutual_information", result.mutual_information)?;
+    output.set_item("native", true)?;
+    Ok(output)
+}
+
+
 #[pyfunction]
 fn correlation_gpu<'py>(
     py: Python<'py>,
@@ -210,6 +337,9 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(numeric_bin_codes, module)?)?;
     module.add_function(wrap_pyfunction!(assign_categorical_codes, module)?)?;
     module.add_function(wrap_pyfunction!(optimal_woe_binary, module)?)?;
+    module.add_function(wrap_pyfunction!(supervised_binary_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(supervised_regression_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(supervised_multiclass_codes, module)?)?;
     module.add_function(wrap_pyfunction!(correlation_gpu, module)?)?;
     Ok(())
 }
