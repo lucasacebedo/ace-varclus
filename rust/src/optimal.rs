@@ -9,6 +9,8 @@
 //! - evaluate unconstrained, increasing and decreasing monotonic paths and let
 //!   OOF log-loss select the best stable representation.
 
+#![allow(clippy::too_many_arguments)]
+
 use rayon::prelude::*;
 
 #[derive(Clone, Debug)]
@@ -846,6 +848,5 @@ mod tests {
             result.trend,
             "none" | "increasing" | "decreasing"
         ));
-        let _ = Trend::None;
     }
 }
