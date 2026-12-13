@@ -261,18 +261,23 @@ class _FitMixin:
             values = self._numeric_values(series, kind)
             finite_mask = np.isfinite(values)
             finite = values[finite_mask]
-            profile = self._profile_numeric_input(
-                series,
-                kind,
-                values,
-                finite_mask=finite_mask,
-                finite=finite,
-            )
             use_optimal = (
                 self.numeric_binning == "optimal"
                 and target["target_type"] == "binary"
                 and finite.size > 1
                 and float(np.min(finite)) != float(np.max(finite))
+            )
+            native_profile_pending = use_optimal and native_optimal_available()
+            profile = (
+                None
+                if native_profile_pending
+                else self._profile_numeric_input(
+                    series,
+                    kind,
+                    values,
+                    finite_mask=finite_mask,
+                    finite=finite,
+                )
             )
             screened = None
             if (
@@ -330,6 +335,33 @@ class _FitMixin:
                     mode="woe" if self.mode_ == "woe" else "target",
                     output_rows=output_rows if return_oof else None,
                 )
+                if profile is None:
+                    result_unique = result.get("n_unique")
+                    n_unique = (
+                        int(result_unique)
+                        if result_unique is not None
+                        else int(pd.unique(finite).size)
+                    )
+                    n_missing = int(
+                        result.get(
+                            "n_missing",
+                            int((~finite_mask).sum()),
+                        )
+                    )
+                    n_observed = int(len(series) - n_missing)
+                    profile = {
+                        "input_kind": kind,
+                        "input_dtype": str(series.dtype),
+                        "n_unique": n_unique,
+                        "unique_ratio": float(
+                            n_unique / max(n_observed, 1)
+                        ),
+                        "missing_rate": float(
+                            n_missing / max(len(series), 1)
+                        ),
+                        "constant": bool(n_unique <= 1),
+                        "all_missing": bool(n_observed == 0),
+                    }
                 mode = "woe" if self.mode_ == "woe" else "target"
                 state = _FeatureState(
                     name=name,

@@ -37,6 +37,8 @@ pub struct NativeOptimalOutput {
     pub min_nonevents: usize,
     pub guardrails_relaxed: bool,
     pub trend: &'static str,
+    pub n_unique: usize,
+    pub n_missing: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -695,6 +697,15 @@ fn fit_impl(
     sorted_finite_indices.par_sort_unstable_by(|&left, &right| {
         values[left].total_cmp(&values[right])
     });
+    let n_missing = values.len().saturating_sub(sorted_finite_indices.len());
+    let n_unique = if sorted_finite_indices.is_empty() {
+        0
+    } else {
+        1 + sorted_finite_indices
+            .windows(2)
+            .filter(|pair| values[pair[0]] != values[pair[1]])
+            .count()
+    };
 
     let mut heldout_positions: Vec<Vec<usize>> = vec![Vec::new(); n_folds];
     for (position, &row) in sorted_finite_indices.iter().enumerate() {
@@ -897,6 +908,8 @@ fn fit_impl(
         min_nonevents,
         guardrails_relaxed: relaxed,
         trend: best.trend.name(),
+        n_unique,
+        n_missing,
     })
 }
 

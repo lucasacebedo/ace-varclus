@@ -451,6 +451,8 @@ fn optimal_binary_woe<'py>(
     dict.set_item("min_nonevents", result.min_nonevents)?;
     dict.set_item("guardrails_relaxed", result.guardrails_relaxed)?;
     dict.set_item("trend", result.trend)?;
+    dict.set_item("n_unique", result.n_unique)?;
+    dict.set_item("n_missing", result.n_missing)?;
     dict.set_item("engine", "rust_native_oof")?;
     Ok(dict)
 }
