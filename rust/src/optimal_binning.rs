@@ -831,7 +831,7 @@ pub fn fit_binary(
     // Native fast gate: a 2-bin monotonic OOF model over only eight prebins.
     // Weak variables stop here; signal-bearing variables proceed to the full
     // 64-prebin multi-complexity search.
-    let screening_prebins = config.prebin_count.min(8).max(2);
+    let screening_prebins = config.prebin_count.clamp(2, 8);
     let screening_bins = [2usize];
     let screening_folds: Vec<FoldResult> = (0..n_folds)
         .into_par_iter()
