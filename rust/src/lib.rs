@@ -5,6 +5,7 @@ mod cpu;
 mod encoding;
 mod gpu;
 mod optimal;
+mod selection;
 
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
@@ -553,6 +554,12 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(encode_binary_codes, module)?)?;
     module.add_function(wrap_pyfunction!(encode_multiclass_codes, module)?)?;
     module.add_function(wrap_pyfunction!(encode_regression_codes, module)?)?;
+    module.add_function(wrap_pyfunction!(cluster_partition_native, module)?)?;
+    module.add_class::<selection::IncrementalResidualState>()?;
+    module.add_function(wrap_pyfunction!(
+        selection::prepare_incremental_residual,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(correlation_gpu, module)?)?;
     Ok(())
 }
