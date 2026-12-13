@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0a1 - 2026-12-13
+
+- Moved binary supervised optimal numeric binning to a native Rust hot path with a single feature sort, fold-parallel statistics, monotonic dynamic programming, OOF model selection, smoothing, missing-bin learning and automatic guardrail relaxation.
+- Replaced greedy adjacent merging in the native path with a correct additive Information Value objective and explicit increasing/decreasing monotonic search.
+- Preserved the NumPy implementation as a correctness fallback when the native extension is unavailable or rejects an edge case.
+- Added native diagnostics for monotonic trend, guardrail relaxation and native-path usage.
+- Added a reproducible 150-dataset real OpenML benchmark against fastbinning 0.0.4. The gate requires at least 140 successful datasets, >=99% native-path use, >=95% of datasets within 0.002 OOF AUC of fastbinning, and median runtime no slower than fastbinning.
+- Added Rust and Python regression tests for monotonicity and learned missing-value bins.
+
 ## 0.5.0a2 - 2026-12-12
 
 - Added a cheap cross-fitted quantile screening pass before supervised optimal numeric binning; weak numeric features stay on the fast quantile path instead of paying the full optimal-binning cost.
