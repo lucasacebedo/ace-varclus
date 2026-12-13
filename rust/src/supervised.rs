@@ -5,6 +5,8 @@
 //! target-mean encoding. They intentionally operate on integer codes so the
 //! category/bin construction policy remains independent from the estimator.
 
+#![allow(clippy::needless_range_loop, clippy::type_complexity)]
+
 #[derive(Clone, Debug)]
 pub struct BinaryEncodingResult {
     pub alpha: f64,

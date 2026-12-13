@@ -183,6 +183,7 @@ fn optimal_woe_binary<'py>(
 
 
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (codes, y, fold_ids, n_bins, alphas, woe_clip, mode_target=false))]
 fn supervised_binary_codes<'py>(
     py: Python<'py>,
@@ -262,6 +263,7 @@ fn supervised_regression_codes<'py>(
 }
 
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (codes, y, fold_ids, n_bins, n_classes, alphas, woe_clip))]
 fn supervised_multiclass_codes<'py>(
     py: Python<'py>,
