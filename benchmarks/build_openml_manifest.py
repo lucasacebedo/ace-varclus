@@ -35,6 +35,39 @@ def _finite_number(value: object) -> float | None:
     return number if np.isfinite(number) else None
 
 
+def _balance_for_modulo(tasks: list[dict], shard_count: int) -> list[dict]:
+    """Order tasks so index modulo shard_count has balanced raw-cell load.
+
+    This is longest-processing-time greedy assignment using only OpenML size
+    metadata. It does not inspect ACE runtime, quality, failures, or accuracy.
+    """
+    if shard_count <= 1:
+        return list(tasks)
+    buckets: list[list[dict]] = [[] for _ in range(shard_count)]
+    loads = [0 for _ in range(shard_count)]
+    ordered = sorted(
+        tasks,
+        key=lambda task: (
+            -int(task["manifest_raw_cells"]),
+            int(task["dataset_id"]),
+            int(task["task_id"]),
+        ),
+    )
+    for task in ordered:
+        shard = min(range(shard_count), key=lambda index: (loads[index], index))
+        buckets[shard].append(task)
+        loads[shard] += int(task["manifest_raw_cells"])
+
+    # The benchmark selects index % shard_count, so interleave the buckets.
+    output: list[dict] = []
+    depth = max(len(bucket) for bucket in buckets)
+    for position in range(depth):
+        for bucket in buckets:
+            if position < len(bucket):
+                output.append(bucket[position])
+    return output
+
+
 def collect_tasks(
     limit: int,
     *,
@@ -139,8 +172,6 @@ def collect_tasks(
             f"No classification tasks satisfy the resource limits: {rejected}"
         )
 
-    # If multiple active classification tasks exist for one dataset, prefer
-    # the smallest task id for deterministic reproducibility.
     eligible = eligible.sort_values([data_col, task_col], kind="stable")
     preferred = eligible.drop_duplicates(data_col, keep="first")
     preferred_by_dataset = {
@@ -183,8 +214,6 @@ def collect_tasks(
             if len(selected) == limit:
                 return selected
 
-    # Fill remaining slots from eligible active classification tasks only.
-    # The ordering is deterministic and independent of benchmark outcomes.
     for dataset_id in sorted(preferred_by_dataset):
         if dataset_id in seen_datasets:
             continue
@@ -208,10 +237,11 @@ def collect_tasks(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=150)
+    parser.add_argument("--shard-count", type=int, default=10)
     parser.add_argument("--min-instances", type=int, default=100)
     parser.add_argument("--max-instances", type=int, default=1_000_000)
     parser.add_argument("--max-features", type=int, default=5_000)
-    parser.add_argument("--max-raw-cells", type=int, default=50_000_000)
+    parser.add_argument("--max-raw-cells", type=int, default=10_000_000)
     parser.add_argument("--min-minority-class", type=int, default=10)
     parser.add_argument(
         "--output",
@@ -219,6 +249,8 @@ def main() -> int:
         default=Path("openml150_manifest.json"),
     )
     args = parser.parse_args()
+    if args.shard_count < 1:
+        raise ValueError("shard-count must be positive")
     constraints = {
         "min_instances": int(args.min_instances),
         "max_instances": int(args.max_instances),
@@ -227,18 +259,23 @@ def main() -> int:
         "min_minority_class": int(args.min_minority_class),
     }
     tasks = collect_tasks(args.limit, **constraints)
+    tasks = _balance_for_modulo(tasks, args.shard_count)
     payload = {
         "suite_order": [
             {"id": suite_id, "name": name}
             for suite_id, name in SUITES
         ],
         "resource_constraints": constraints,
+        "shard_count": int(args.shard_count),
         "datasets": tasks,
     }
     args.output.write_text(
         json.dumps(payload, indent=2),
         encoding="utf-8",
     )
+    shard_loads = [0 for _ in range(args.shard_count)]
+    for index, task in enumerate(tasks):
+        shard_loads[index % args.shard_count] += int(task["manifest_raw_cells"])
     print(
         json.dumps(
             {
@@ -248,6 +285,10 @@ def main() -> int:
                 "last_dataset_id": tasks[-1]["dataset_id"],
                 "max_manifest_raw_cells": max(
                     task["manifest_raw_cells"] for task in tasks
+                ),
+                "shard_loads_raw_cells": shard_loads,
+                "max_to_min_shard_load_ratio": (
+                    max(shard_loads) / max(min(shard_loads), 1)
                 ),
                 "constraints": constraints,
             },
