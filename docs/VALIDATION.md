@@ -63,9 +63,9 @@ The suite verifies:
 
 ## Current clustering parity fixtures
 
-`tests/test_cluster_variables_parity.py` replays `tests/fixtures/cluster_variables_parity.json` against `cluster_variables(..., backend="python")`.
+`tests/test_cluster_variables_parity.py` replays `tests/fixtures/cluster_variables_parity.json` against `cluster_variables(..., backend="python")`. A second replay uses `backend="auto"`, the choice made by `VarClusACE()`. Every frozen matrix has at most 3,000 rows and 16 columns, so that replay used the Rust pair-dot kernel and matched the frozen partition. Above either limit the same choice is NumPy BLAS. This fixture has no matrix in that region.
 
-The fixture freezes the partition exactly, and freezes $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion` at relative tolerance $10^{-8}$ and absolute tolerance $10^{-8}$. It also records that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles. Those rows are the default principal-correlation path. `tests/test_cluster_options.py` covers centroid, covariance, the second-eigenvalue limit with `proportion`, own and nearest $R^2$, and observation scoring without changing the frozen rows. The fixtures are the Python reference oracle. See [Clustering options](CLUSTERING_OPTIONS.md).
+The fixture freezes the partition exactly, and freezes $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion` at relative tolerance $10^{-8}$ and absolute tolerance $10^{-8}$. It also records that `_safe_correlation` divides by $n$ and that the quartimax initializer evaluates 181 angles. Those rows are the default principal-correlation path. `tests/test_cluster_options.py` covers centroid, covariance, the second-eigenvalue limit with `proportion`, own and nearest $R^2$, and observation scoring without changing the frozen rows. The fixtures are the Python reference oracle. The automatic-backend replay did not replace those numbers. See [Clustering options](CLUSTERING_OPTIONS.md).
 
 ## Current automatic-default tests
 

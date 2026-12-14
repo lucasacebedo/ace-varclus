@@ -33,7 +33,7 @@ where $m$ is the number of variables in the cluster. `rs_own` and `rs_nearest` a
 
 The selector can keep a second representative when $\lambda_2\ge 0.75$, or when the cluster has at least five variables and `variance_proportion` is below 0.60. That rule chooses representatives after clustering. It does not decide whether a cluster splits.
 
-The default call remains correlation, leading eigenvector, threshold 1, `max_clusters=None`, and `quality="balanced"` on `cluster_variables`. `VarClusACE()` still resolves `quality="auto"` and `backend="auto"`, with `component="principal"`, `matrix="correlation"`, and `proportion=None`. These fixtures pin `backend="python"` so the oracle does not depend on the native extension. The Rust CPU kernel also divides the cross-product by the number of rows. That kernel is still a correlation kernel.
+The default call remains correlation, leading eigenvector, threshold 1, `max_clusters=None`, and `quality="balanced"` on `cluster_variables`. `VarClusACE()` still resolves `quality="auto"` and `backend="auto"`, with `component="principal"`, `matrix="correlation"`, and `proportion=None`. The JSON oracle still pins `backend="python"`, and its numbers stay the Python reference. The same test file replays that partition with `backend="auto"`, the correlation engine `VarClusACE()` selects. Rust pair-dots are used at or below 3,000 rows and 16 columns, and NumPy BLAS is used above either limit. Every frozen matrix is inside the Rust limit, so that replay used Rust. The partition matched the oracle, and $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion` stayed inside the fixture tolerance. The Rust CPU kernel also divides the cross-product by the number of rows. That kernel is still a correlation kernel.
 
 ## Optional arguments
 
@@ -69,7 +69,7 @@ Native `backend="rust"` and `backend="gpu"` still build a correlation. Covarianc
 
 ## What the fixtures lock
 
-`tests/test_cluster_variables_parity.py` replays `tests/fixtures/cluster_variables_parity.json`.
+`tests/test_cluster_variables_parity.py` replays `tests/fixtures/cluster_variables_parity.json`. The Python-reference replay pins `backend="python"`. The same file also replays `backend="auto"`. On this fixture that call used Rust and matched the same partitions.
 
 Partitions match exactly. $\lambda_1$, $\lambda_2$, `rs_own`, `rs_nearest`, and `variance_proportion` match with relative tolerance $10^{-8}$ and absolute tolerance $10^{-8}$.
 
@@ -95,4 +95,4 @@ On `proportion_does_not_split`, the default call still stops, because that path 
 
 The frozen fixture records `centroid`, `covariance`, `proportion_stopping_rule`, and `observation_scoring` as false because those flags describe the default path that the JSON locks. The options exist beside that path. Scoring coefficients are not columns of the frozen feature table.
 
-`backend="auto"` may run the Rust CPU kernel when the native extension is installed. These fixtures do not retune that dispatch. They pin the Python reference that the split, the quartimax grid, and the $/n$ formula must keep matching.
+`backend="auto"` uses the Rust CPU kernel at or below 3,000 rows and 16 columns when the native extension is installed, and NumPy BLAS above either limit. The replay of this fixture used Rust and matched the frozen partition. The JSON numbers are still the Python reference for the split, the quartimax grid, and the $/n$ formula. They were not rewritten from the Rust run.

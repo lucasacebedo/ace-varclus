@@ -79,7 +79,7 @@ The default call is still principal-component correlation clustering with thresh
 
 `variance_proportion` on the default path is still reported and may be read when the selector keeps a second representative. It does not decide a split unless `proportion` is set, or centroid mode selects its default proportion.
 
-`_safe_correlation`, and the Python reference `_python_correlation` used by `cluster_variables(..., backend="python")`, divide the standardized Gram matrix by $n$. Covariance uses the same divisor without scaling. The frozen default-path comparison is [Clustering options](CLUSTERING_OPTIONS.md).
+`_safe_correlation`, and the Python reference `_python_correlation` used by `cluster_variables(..., backend="python")`, divide the standardized Gram matrix by $n$. Covariance uses the same divisor without scaling. The frozen default-path comparison is [Clustering options](CLUSTERING_OPTIONS.md). Replaying it with `backend="auto"` used Rust on these matrices and matched the frozen partition.
 
 The native correlation kernels are unchanged. Covariance is Python-only.
 
