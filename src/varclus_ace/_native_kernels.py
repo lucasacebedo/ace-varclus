@@ -223,12 +223,15 @@ def numeric_codes_rust(
     *,
     tuning_sample_size: int,
     random_state: int | None,
+    finite: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, int, int | None]:
     if _native is None:
         raise RuntimeError("native extension is not installed")
     values = np.ascontiguousarray(np.asarray(values, dtype=np.float64))
-    finite_mask = np.isfinite(values)
-    finite = values[finite_mask]
+    if finite is None:
+        finite = values[np.isfinite(values)]
+    else:
+        finite = np.asarray(finite, dtype=np.float64)
     sample = None
     if (
         finite.size > 0
@@ -261,6 +264,7 @@ def numeric_codes(
     *,
     tuning_sample_size: int,
     random_state: int | None,
+    finite: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, int, int | None]:
     if _USE_RUST_NUMERIC and _native is not None:
         try:
@@ -269,6 +273,7 @@ def numeric_codes(
                 requested_bins,
                 tuning_sample_size=tuning_sample_size,
                 random_state=random_state,
+                finite=finite,
             )
         except Exception:
             pass

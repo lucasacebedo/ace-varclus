@@ -144,3 +144,24 @@ def test_tiny_gram_stays_on_rust_and_matches():
     auto, decision = correlation_matrix(matrix, backend="auto")
     np.testing.assert_allclose(auto, reference, rtol=1e-10, atol=1e-10)
     assert decision.actual == "rust"
+
+
+def test_numeric_rust_precomputed_finite_matches_default_path():
+    from varclus_ace._native_kernels import numeric_codes_rust
+
+    values = np.asarray(
+        [1.0, 2.0, np.nan, 3.0, np.inf, -np.inf, 4.0, 5.0] * 40,
+        dtype=np.float64,
+    )
+    finite = values[np.isfinite(values)]
+    kwargs = {
+        "requested_bins": 5,
+        "tuning_sample_size": 1000,
+        "random_state": 42,
+    }
+    default = numeric_codes_rust(values, **kwargs)
+    reused = numeric_codes_rust(values, finite=finite, **kwargs)
+
+    np.testing.assert_array_equal(default[0], reused[0])
+    np.testing.assert_array_equal(default[1], reused[1])
+    assert default[2:] == reused[2:]

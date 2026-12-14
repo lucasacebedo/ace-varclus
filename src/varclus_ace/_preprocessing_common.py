@@ -177,8 +177,7 @@ class _CommonMixin:
             return values
         return pd.to_numeric(series, errors='coerce').to_numpy(dtype=np.float64)
 
-    def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
-        finite = values[np.isfinite(values)]
+    def _candidate_bin_counts_from_finite(self, finite: np.ndarray) -> list[int]:
         if finite.size == 0:
             return [1]
         if float(np.min(finite)) == float(np.max(finite)):
@@ -195,12 +194,42 @@ class _CommonMixin:
         candidates.append(heuristic)
         return sorted({max(2, value) for value in candidates})
 
-    def _make_numeric_codes(self, values: np.ndarray, requested_bins: int) -> tuple[np.ndarray, np.ndarray, int, int | None]:
+    def _optimal_candidate_bin_counts_from_finite(
+        self,
+        finite: np.ndarray,
+    ) -> list[int]:
+        if finite.size == 0:
+            return [1]
+        if float(np.min(finite)) == float(np.max(finite)):
+            return [1]
+        if isinstance(self.max_bins, (int, np.integer)):
+            return [max(2, int(self.max_bins))]
+        heuristic = max(4, min(20, int(round(np.log2(max(finite.size, 2))))))
+        if self.optimization_ == 'fast':
+            candidates = [3, 4, 6]
+        elif self.optimization_ == 'balanced':
+            candidates = [3, 4, 6, 8]
+        else:
+            candidates = [2, 3, 4, 5, 6, 8]
+        upper = max(2, min(int(self.prebin_count), int(finite.size), 8))
+        return sorted({max(2, min(int(value), upper)) for value in candidates})
+    def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
+        finite = values[np.isfinite(values)]
+        return self._candidate_bin_counts_from_finite(finite)
+
+    def _make_numeric_codes(
+        self,
+        values: np.ndarray,
+        requested_bins: int,
+        *,
+        finite: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, int, int | None]:
         return _numeric_codes(
             values,
             requested_bins,
             tuning_sample_size=self.tuning_sample_size,
             random_state=self.random_state,
+            finite=finite,
         )
 
     @staticmethod
@@ -210,17 +239,150 @@ class _CommonMixin:
         # the internal missing/rare sentinels.
         return (_VALUE_PREFIX + values).fillna(_MISSING)
 
-    def _make_categorical_codes(self, series: pd.Series) -> tuple[np.ndarray, dict[str, int], int]:
-        normalized = self._normalize_categorical(series)
+    def _try_fast_categorical_codes(
+        self,
+        series: pd.Series,
+    ) -> tuple[np.ndarray, dict[str, int], int, int, int] | None:
+        """Use pandas categorical codes when no pooling/truncation is required.
+
+        The fallback path remains authoritative for rare-category pooling,
+        high-cardinality truncation, or string-normalization collisions.
+        """
+        if not isinstance(series.dtype, pd.CategoricalDtype):
+            return None
+
+        raw_codes = series.cat.codes.to_numpy(dtype=np.int32, copy=False)
+        categories = series.cat.categories
+        if len(categories) == 0:
+            return None
+
+        observed_mask = raw_codes >= 0
+        observed_codes = raw_codes[observed_mask]
+        counts = np.bincount(
+            observed_codes,
+            minlength=len(categories),
+        ).astype(np.int64, copy=False)
+        present_codes = np.flatnonzero(counts > 0)
+        missing_count = int((~observed_mask).sum())
+        minimum = max(
+            int(self.min_category_count),
+            int(np.ceil(float(self.rare_category_fraction) * len(series))),
+        )
+
+        # If any observed level would be pooled, use the reference path.
+        if present_codes.size and np.any(counts[present_codes] < minimum):
+            return None
+
+        explicit_levels = int(present_codes.size) + int(missing_count > 0)
+        max_explicit = max(1, int(self.max_categories) - 1)
+        if explicit_levels > max_explicit:
+            return None
+
+        category_values = pd.Series(
+            categories.take(present_codes),
+            dtype="object",
+        ).astype("string")
+        labels = (_VALUE_PREFIX + category_values).to_numpy(dtype=object)
+        if len(set(labels.tolist())) != len(labels):
+            return None
+
+        first = np.full(len(categories), len(series), dtype=np.int64)
+        if observed_codes.size:
+            positions = np.flatnonzero(observed_mask)
+            np.minimum.at(first, observed_codes, positions)
+
+        entries: list[tuple[str, int, int, int | None]] = [
+            (
+                str(label),
+                int(counts[int(code)]),
+                int(first[int(code)]),
+                int(code),
+            )
+            for code, label in zip(present_codes, labels, strict=True)
+        ]
+        if missing_count:
+            missing_first = int(np.flatnonzero(~observed_mask)[0])
+            entries.append((_MISSING, missing_count, missing_first, None))
+        entries.sort(key=lambda item: (-item[1], item[2]))
+
+        mapping = {
+            label: index
+            for index, (label, _, _, _) in enumerate(entries)
+        }
+        lookup = np.full(len(categories), -1, dtype=np.int32)
+        missing_code = -1
+        for index, (_, _, _, raw_code) in enumerate(entries):
+            if raw_code is None:
+                missing_code = index
+            else:
+                lookup[int(raw_code)] = index
+
+        codes = np.empty(len(series), dtype=np.int32)
+        if observed_mask.any():
+            codes[observed_mask] = lookup[raw_codes[observed_mask]]
+        if (~observed_mask).any():
+            codes[~observed_mask] = missing_code
+
+        return (
+            codes,
+            mapping,
+            len(mapping),
+            int(present_codes.size),
+            missing_count,
+        )
+
+    def _make_categorical_codes_from_normalized(
+        self,
+        normalized: pd.Series,
+    ) -> tuple[np.ndarray, dict[str, int], int]:
         mapping = _categorical_mapping(
             normalized,
             min_category_count=self.min_category_count,
             rare_category_fraction=self.rare_category_fraction,
             max_categories=self.max_categories,
-            n_rows=len(series),
+            n_rows=len(normalized),
         )
         codes = assign_mapped_codes(normalized, mapping)
         return (codes, mapping, len(mapping))
+
+    def _make_categorical_codes(self, series: pd.Series) -> tuple[np.ndarray, dict[str, int], int]:
+        normalized = self._normalize_categorical(series)
+        return self._make_categorical_codes_from_normalized(normalized)
+
+    @staticmethod
+    def _categorical_transform_codes(
+        series: pd.Series,
+        mapping: dict[str, int],
+        *,
+        prefixed: bool,
+    ) -> np.ndarray | None:
+        """Map pandas categorical rows through a tiny category-level LUT."""
+        if not isinstance(series.dtype, pd.CategoricalDtype):
+            return None
+
+        raw_codes = series.cat.codes.to_numpy(dtype=np.int32, copy=False)
+        categories = pd.Series(
+            series.cat.categories,
+            dtype="object",
+        ).astype("string")
+        if prefixed:
+            labels = (_VALUE_PREFIX + categories).to_numpy(dtype=object)
+        else:
+            labels = categories.to_numpy(dtype=object)
+
+        rare_code = int(mapping.get(_RARE, -1))
+        lookup = np.fromiter(
+            (int(mapping.get(str(label), rare_code)) for label in labels),
+            dtype=np.int32,
+            count=len(labels),
+        )
+        output = np.empty(len(series), dtype=np.int32)
+        observed = raw_codes >= 0
+        if observed.any():
+            output[observed] = lookup[raw_codes[observed]]
+        if (~observed).any():
+            output[~observed] = int(mapping.get(_MISSING, -1))
+        return output
 
     def _transform_feature(self, series: pd.Series, state: _FeatureState) -> np.ndarray:
         if state.mode == 'robust':
@@ -246,16 +408,25 @@ class _CommonMixin:
             # New fitted states prefix observed literals to avoid sentinel
             # collisions. Detect older alpha states and preserve compatibility.
             prefixed = bool(getattr(state, "category_values_prefixed", False))
-            normalized = (
-                self._normalize_categorical(series)
-                if prefixed
-                else series.astype('string').fillna(_MISSING)
+            codes = self._categorical_transform_codes(
+                series,
+                mapping,
+                prefixed=prefixed,
             )
-            rare_code = mapping.get(_RARE, -1)
-            mapped = normalized.map(mapping)
-            if _MISSING not in mapping:
-                mapped = mapped.mask(normalized.eq(_MISSING), -1)
-            codes = mapped.fillna(rare_code).to_numpy(dtype=np.int32, copy=False)
+            if codes is None:
+                normalized = (
+                    self._normalize_categorical(series)
+                    if prefixed
+                    else series.astype('string').fillna(_MISSING)
+                )
+                rare_code = mapping.get(_RARE, -1)
+                mapped = normalized.map(mapping)
+                if _MISSING not in mapping:
+                    mapped = mapped.mask(normalized.eq(_MISSING), -1)
+                codes = mapped.fillna(rare_code).to_numpy(
+                    dtype=np.int32,
+                    copy=False,
+                )
         encoding = np.asarray(state.full_encoding, dtype=np.float64)
         unknown = np.asarray(state.unknown_encoding, dtype=np.float64)
         if encoding.ndim == 1:
@@ -312,6 +483,20 @@ class _CommonMixin:
     def _validate_params(self) -> None:
         if self.encoding not in {'auto', 'woe', 'target', 'target_mean', 'multiclass_woe', 'unsupervised'}:
             raise ValueError('Unsupported encoding mode.')
+        if self.numeric_binning not in {'optimal', 'quantile'}:
+            raise ValueError("numeric_binning must be 'optimal' or 'quantile'.")
+        if not isinstance(self.prebin_count, (int, np.integer)) or self.prebin_count < 4:
+            raise ValueError('prebin_count must be an integer of at least 4.')
+        if not isinstance(self.bin_complexity_penalty, (int, float)) or self.bin_complexity_penalty < 0:
+            raise ValueError('bin_complexity_penalty must be non-negative.')
+        if not isinstance(self.optimal_screening_threshold, (int, float)) or self.optimal_screening_threshold < 0:
+            raise ValueError('optimal_screening_threshold must be non-negative.')
+        if not isinstance(self.optimal_min_bin_fraction, (int, float)) or not 0 <= self.optimal_min_bin_fraction < 1:
+            raise ValueError('optimal_min_bin_fraction must be in [0, 1).')
+        if not isinstance(self.optimal_min_events, (int, np.integer)) or self.optimal_min_events < 0:
+            raise ValueError('optimal_min_events must be a non-negative integer.')
+        if not isinstance(self.optimal_min_nonevents, (int, np.integer)) or self.optimal_min_nonevents < 0:
+            raise ValueError('optimal_min_nonevents must be a non-negative integer.')
         if not (isinstance(self.max_bins, (int, np.integer)) or self.max_bins == 'auto'):
             raise ValueError("max_bins must be an integer or 'auto'.")
         if isinstance(self.max_bins, (int, np.integer)) and self.max_bins < 2:

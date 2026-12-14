@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0a2 - 2026-12-12
+
+- Added a cheap cross-fitted quantile screening pass before supervised optimal numeric binning; weak numeric features stay on the fast quantile path instead of paying the full optimal-binning cost.
+- Bounded the automatic optimal candidate grid to 2-8 finite bins, reducing repeated OOF candidate evaluation while preserving compact risk segmentation.
+- Added minimum-bin-size, minimum-event, and minimum-non-event guardrails to reject unstable OOF partitions before model selection.
+- Exposed screening and stability controls through both `MixedDataEncoder` and `VarClusACE`, with diagnostics showing whether a feature was screened.
+- Removed duplicated feature detail blocks from the optimal-binning benchmark output.
+- Added regression tests for fast-path screening, stability guardrails, and selector-to-preprocessor configuration propagation.
+
+## 0.5.0a1 - 2026-12-09
+
+- Supervised representative selection now combines cluster structure, existing OOF predictive quality, and sequential incremental residual contribution.
+- Adds `complementarity_weight="auto"` and per-feature `incremental_score` diagnostics.
+- Unsupervised selection keeps complementarity disabled.
+- The incremental criterion is a low-cost approximation to conditional/complementary relevance; it does not claim to estimate full conditional mutual information.
+
 ## 0.4.0-alpha.5 — 2026-12-08
 
 ### Native kernels

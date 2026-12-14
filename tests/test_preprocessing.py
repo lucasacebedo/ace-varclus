@@ -344,3 +344,265 @@ def test_auto_candidate_grids_preserve_balanced_and_thorough_quality_modes():
     thorough = MixedDataEncoder(optimization="thorough")
     thorough.optimization_ = "thorough"
     assert thorough._candidate_bin_counts(values) == [3, 4, 6, 8, 9, 12, 16, 20, 32]
+
+
+def test_selected_feature_transform_matches_full_transform_slice():
+    X, y = _binary_frame(n=320, seed=301)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=301)
+    encoder.fit(X, y)
+    sample = X.head(37)
+    selected = np.asarray([0, 2, 4], dtype=np.int64)
+
+    full = encoder.transform(sample)
+    expected_columns = np.flatnonzero(np.isin(encoder.feature_groups_, selected))
+    expected = full[:, expected_columns]
+    actual = encoder.transform_feature_indices(sample, selected)
+
+    np.testing.assert_allclose(actual, expected, rtol=0.0, atol=0.0)
+
+
+def test_selected_feature_transform_rejects_invalid_indices():
+    X, y = _binary_frame(n=160, seed=302)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1).fit(X, y)
+
+    with pytest.raises(IndexError, match="out-of-range"):
+        encoder.transform_feature_indices(X.head(), [X.shape[1]])
+    with pytest.raises(ValueError, match="duplicates"):
+        encoder.transform_feature_indices(X.head(), [0, 0])
+
+
+def test_preprocessor_caches_exact_input_profile_during_fit():
+    X = pd.DataFrame(
+        {
+            "numeric": [1.0, 1.0, np.inf, np.nan, 2.0, 2.0],
+            "category": ["a", "a", "b", None, "b", "c"],
+            "constant": [7] * 6,
+        }
+    )
+    y = np.asarray([0, 1, 0, 1, 0, 1])
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1).fit(X, y)
+
+    profile = encoder.input_profile_.set_index("feature")
+    assert profile.loc["numeric", "n_unique"] == 2
+    assert profile.loc["numeric", "missing_rate"] == pytest.approx(2 / 6)
+    assert not bool(profile.loc["numeric", "all_missing"])
+    assert profile.loc["category", "n_unique"] == 3
+    assert profile.loc["category", "missing_rate"] == pytest.approx(1 / 6)
+    assert bool(profile.loc["constant", "constant"])
+
+
+def test_categorical_normalization_is_reused_without_changing_encoding(monkeypatch):
+    X, y = _binary_frame(n=360, seed=401)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=401)
+    calls = 0
+    original = encoder._normalize_categorical
+
+    def counted(series):
+        nonlocal calls
+        calls += 1
+        return original(series)
+
+    monkeypatch.setattr(encoder, "_normalize_categorical", counted)
+    transformed = encoder.fit_transform(X, y)
+
+    categorical_count = sum(
+        kind == "categorical"
+        for kind in encoder.feature_kinds_.values()
+    )
+    assert calls == categorical_count
+    assert np.isfinite(transformed).all()
+
+
+def test_normalized_categorical_fast_path_matches_public_code_path():
+    X, y = _binary_frame(n=320, seed=402)
+    encoder = MixedDataEncoder(optimization="fast", n_jobs=1, random_state=402)
+    encoder.fit(X, y)
+    series = X["channel"]
+    normalized = encoder._normalize_categorical(series)
+
+    codes_a, mapping_a, bins_a = encoder._make_categorical_codes(series)
+    codes_b, mapping_b, bins_b = encoder._make_categorical_codes_from_normalized(
+        normalized
+    )
+
+    assert mapping_a == mapping_b
+    assert bins_a == bins_b
+    np.testing.assert_array_equal(codes_a, codes_b)
+
+
+def test_finite_numeric_candidate_reuse_matches_public_helper():
+    values = np.asarray([1.0, 2.0, np.nan, np.inf, -np.inf, 3.0, 4.0])
+    encoder = MixedDataEncoder(optimization="fast")
+    encoder.optimization_ = "fast"
+    finite = values[np.isfinite(values)]
+
+    assert encoder._candidate_bin_counts_from_finite(
+        finite
+    ) == encoder._candidate_bin_counts(values)
+
+
+def test_safe_categorical_code_fast_path_matches_reference_encoder(monkeypatch):
+    rng = np.random.default_rng(501)
+    n = 900
+    X = pd.DataFrame(
+        {
+            "cat": pd.Categorical(
+                rng.choice(["a", "b", "c", "d"], size=n),
+                categories=["a", "b", "c", "d"],
+            ),
+            "x": rng.normal(size=n),
+        }
+    )
+    X.loc[rng.choice(n, 30, replace=False), "cat"] = None
+    y = (X["x"].to_numpy() + rng.normal(scale=0.8, size=n) > 0).astype(int)
+
+    fast = MixedDataEncoder(
+        optimization="fast",
+        n_jobs=1,
+        random_state=501,
+    )
+    reference = MixedDataEncoder(
+        optimization="fast",
+        n_jobs=1,
+        random_state=501,
+    )
+    monkeypatch.setattr(
+        reference,
+        "_try_fast_categorical_codes",
+        lambda series: None,
+    )
+
+    actual = fast.fit_transform(X, y)
+    expected = reference.fit_transform(X, y)
+
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+    assert fast.feature_states_[0].quality == pytest.approx(
+        reference.feature_states_[0].quality
+    )
+
+
+def test_categorical_fast_path_falls_back_when_rare_pooling_is_needed():
+    X = pd.Series(
+        pd.Categorical(["common"] * 100 + ["rare"]),
+        name="cat",
+    )
+    encoder = MixedDataEncoder(
+        min_category_count=2,
+        rare_category_fraction=0.0,
+        optimization="fast",
+    )
+
+    assert encoder._try_fast_categorical_codes(X) is None
+
+
+def test_categorical_fast_path_falls_back_when_cardinality_exceeds_limit():
+    X = pd.Series(
+        pd.Categorical([f"c{i}" for i in range(20)] * 5),
+        name="cat",
+    )
+    encoder = MixedDataEncoder(
+        max_categories=8,
+        min_category_count=1,
+        rare_category_fraction=0.0,
+        optimization="fast",
+    )
+
+    assert encoder._try_fast_categorical_codes(X) is None
+
+
+def test_categorical_transform_lut_matches_string_mapping_with_rare_and_missing():
+    series = pd.Series(
+        pd.Categorical(
+            ["a", "b", None, "rare", "a", "new"],
+            categories=["a", "b", "rare", "new"],
+        )
+    )
+    encoder = MixedDataEncoder(optimization="fast")
+    normalized = encoder._normalize_categorical(series)
+    from varclus_ace._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX
+
+    mapping = {
+        f"{_VALUE_PREFIX}a": 0,
+        f"{_VALUE_PREFIX}b": 1,
+        _MISSING: 2,
+        _RARE: 3,
+    }
+
+    fast = encoder._categorical_transform_codes(
+        series,
+        mapping,
+        prefixed=True,
+    )
+    rare_code = mapping[_RARE]
+    reference = normalized.map(mapping).fillna(rare_code).to_numpy(
+        dtype=np.int32,
+        copy=False,
+    )
+
+    np.testing.assert_array_equal(fast, reference)
+
+
+def test_categorical_transform_lut_preserves_unknown_without_rare_bucket():
+    train = pd.Series(pd.Categorical(["a", "b", "a"]))
+    test_series = pd.Series(
+        pd.Categorical(["a", "c", None], categories=["a", "b", "c"])
+    )
+    encoder = MixedDataEncoder(
+        optimization="fast",
+        min_category_count=1,
+        rare_category_fraction=0.0,
+    )
+    normalized = encoder._normalize_categorical(train)
+    _, mapping, _ = encoder._make_categorical_codes_from_normalized(normalized)
+
+    codes = encoder._categorical_transform_codes(
+        test_series,
+        mapping,
+        prefixed=True,
+    )
+
+    from varclus_ace._preprocessing_types import _VALUE_PREFIX
+
+    assert codes[0] == mapping[f"{_VALUE_PREFIX}a"]
+    assert codes[1] == -1
+    assert codes[2] == -1
+
+
+
+def test_sampled_oof_materialization_preserves_fitted_state_and_rows():
+    rng = np.random.default_rng(20261209)
+    n = 4000
+    X = pd.DataFrame(
+        {
+            "x": rng.normal(size=n),
+            "z": rng.normal(size=n),
+            "cat": pd.Categorical(rng.choice(["a", "b", "c"], size=n)),
+        }
+    )
+    y = (X["x"].to_numpy() + rng.normal(scale=0.5, size=n) > 0).astype(int)
+    rows = np.sort(rng.choice(n, size=700, replace=False))
+
+    full_encoder = MixedDataEncoder(
+        optimization="fast",
+        n_jobs=1,
+        random_state=17,
+    )
+    full = full_encoder.fit_transform(X, y)
+
+    sampled_encoder = MixedDataEncoder(
+        optimization="fast",
+        n_jobs=1,
+        random_state=17,
+    )
+    sampled = sampled_encoder.fit_transform_rows(X, y, rows)
+
+    np.testing.assert_allclose(sampled, full[rows], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(
+        sampled_encoder.original_feature_quality_,
+        full_encoder.original_feature_quality_,
+        rtol=1e-12,
+        atol=1e-12,
+    )
+    assert sampled_encoder.get_feature_names_out().tolist() == (
+        full_encoder.get_feature_names_out().tolist()
+    )

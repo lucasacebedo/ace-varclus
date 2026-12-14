@@ -39,19 +39,44 @@ class _CollapseProjector:
         self.columns = columns
 
     @classmethod
-    def fit(
+    def fit_transform(
         cls,
         encoded: np.ndarray,
         groups: np.ndarray,
         n_groups: int,
-    ) -> _CollapseProjector:
+    ) -> tuple[_CollapseProjector, np.ndarray]:
+        """Fit collapse state and return the training projection in one pass."""
         columns: list[_CollapseColumn] = []
-        values = np.asarray(encoded, dtype=np.float64)
+        projected: list[np.ndarray] = []
+        raw_values = np.asarray(encoded)
+
+        # Binary WOE and regression target-mean encoding normally produce one
+        # encoded column per original feature. In that common case collapse is
+        # exactly the identity: reuse the existing encoded matrix instead of
+        # allocating and populating a second full float64 matrix.
+        identity_groups = (
+            raw_values.ndim == 2
+            and raw_values.shape[1] == n_groups
+            and groups.shape == (n_groups,)
+            and np.array_equal(groups, np.arange(n_groups, dtype=groups.dtype))
+        )
+        if identity_groups:
+            columns = [
+                _CollapseColumn(
+                    indices=np.asarray([group_id], dtype=np.int64),
+                    mode="single",
+                )
+                for group_id in range(n_groups)
+            ]
+            return cls(columns), raw_values
+
+        values = np.asarray(raw_values, dtype=np.float64)
         for group_id in range(n_groups):
             indices = np.flatnonzero(groups == group_id)
             block = np.asarray(values[:, indices], dtype=np.float64)
             if block.shape[1] == 1:
                 columns.append(_CollapseColumn(indices=indices, mode="single"))
+                projected.append(block[:, 0])
                 continue
             mean = block.mean(axis=0)
             scale = block.std(axis=0)
@@ -70,6 +95,7 @@ class _CollapseProjector:
                         direction=np.asarray(direction, dtype=np.float64).copy(),
                     )
                 )
+                projected.append(standardized @ direction)
             except np.linalg.LinAlgError:
                 columns.append(
                     _CollapseColumn(
@@ -79,7 +105,24 @@ class _CollapseProjector:
                         scale=np.asarray(scale, dtype=np.float64).copy(),
                     )
                 )
-        return cls(columns)
+                projected.append(standardized.mean(axis=1))
+
+        matrix = (
+            np.column_stack(projected)
+            if projected
+            else np.empty((values.shape[0], 0), dtype=np.float64)
+        )
+        return cls(columns), matrix
+
+    @classmethod
+    def fit(
+        cls,
+        encoded: np.ndarray,
+        groups: np.ndarray,
+        n_groups: int,
+    ) -> _CollapseProjector:
+        projector, _ = cls.fit_transform(encoded, groups, n_groups)
+        return projector
 
     def transform(self, encoded: np.ndarray) -> np.ndarray:
         values = np.asarray(encoded, dtype=np.float64)
@@ -117,6 +160,13 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         *,
         encoding: str = "auto",
         max_bins: int | str = "auto",
+        numeric_binning: str = "optimal",
+        prebin_count: int = 64,
+        bin_complexity_penalty: float = 0.0002,
+        optimal_screening_threshold: float = 0.01,
+        optimal_min_bin_fraction: float = 0.01,
+        optimal_min_events: int = 5,
+        optimal_min_nonevents: int = 5,
         smoothing: float | str = "auto",
         cv: int = 5,
         optimization: str = "auto",
@@ -124,6 +174,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         max_clusters: int | None = None,
         representatives_per_cluster: int | str = "auto",
         supervised_weight: float | str = "auto",
+        complementarity_weight: float | str = "auto",
+        predictive_guardrail: bool = False,
         quality: str = "auto",
         backend: str = "auto",
         component: str = "principal",
@@ -139,6 +191,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         min_category_count: int = 2,
         rare_category_fraction: float = 0.005,
         tuning_sample_size: int = 50_000,
+        preprocessing_sample_size: int | str | None = "auto",
         clustering_sample_size: int | str | None = "auto",
         positive_label: Any | None = None,
         woe_clip: float = 8.0,
@@ -147,6 +200,13 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     ) -> None:
         self.encoding = encoding
         self.max_bins = max_bins
+        self.numeric_binning = numeric_binning
+        self.prebin_count = prebin_count
+        self.bin_complexity_penalty = bin_complexity_penalty
+        self.optimal_screening_threshold = optimal_screening_threshold
+        self.optimal_min_bin_fraction = optimal_min_bin_fraction
+        self.optimal_min_events = optimal_min_events
+        self.optimal_min_nonevents = optimal_min_nonevents
         self.smoothing = smoothing
         self.cv = cv
         self.optimization = optimization
@@ -154,6 +214,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.max_clusters = max_clusters
         self.representatives_per_cluster = representatives_per_cluster
         self.supervised_weight = supervised_weight
+        self.complementarity_weight = complementarity_weight
+        self.predictive_guardrail = predictive_guardrail
         self.quality = quality
         self.backend = backend
         self.component = component
@@ -169,6 +231,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.min_category_count = min_category_count
         self.rare_category_fraction = rare_category_fraction
         self.tuning_sample_size = tuning_sample_size
+        self.preprocessing_sample_size = preprocessing_sample_size
         self.clustering_sample_size = clustering_sample_size
         self.positive_label = positive_label
         self.woe_clip = woe_clip
@@ -188,8 +251,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         validate_data(self, X, reset=False, skip_check_array=True)
         if self.output == "original":
             return self._select_original(X)
-        encoded = self.preprocessor_.transform(X)
-        return encoded[:, self.selected_encoded_indices_]
+        return self.preprocessor_.transform_feature_indices(
+            X,
+            self.selected_feature_indices_,
+        )
 
     def get_support(self, indices: bool = False) -> np.ndarray:
         check_is_fitted(self, "support_mask_")
@@ -203,6 +268,18 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def cluster_summary(self) -> pd.DataFrame:
         check_is_fitted(self, "cluster_model_")
         return self.cluster_model_.cluster_table.copy()
+
+    def structure_summary(self) -> dict[str, float]:
+        check_is_fitted(self, "cluster_model_")
+        return dict(self.cluster_model_.structure_summary or {})
+
+    def intercluster_correlations(self) -> pd.DataFrame:
+        check_is_fitted(self, "cluster_model_")
+        values = self.cluster_model_.intercluster_correlation
+        if values is None:
+            return pd.DataFrame()
+        labels = [f"Cluster {i + 1}" for i in range(values.shape[0])]
+        return pd.DataFrame(values, index=labels, columns=labels)
 
     def score_observations(self, X: Any) -> np.ndarray:
         """Score rows with the fitted cluster components.
@@ -222,6 +299,17 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         check_is_fitted(self, "feature_diagnostics_")
         return self.feature_diagnostics_.copy()
 
+
+    def binning_table(
+        self,
+        X: Any,
+        y: Any,
+        feature: str | int,
+    ) -> pd.DataFrame:
+        """Return the fitted numeric binning table used by preprocessing."""
+        check_is_fitted(self, "preprocessor_")
+        return self.preprocessor_.binning_table(X, y, feature)
+
     def _fit_internal(self, X: Any, y: Any | None, *, return_training_output: bool) -> Any:
         total_started = time.perf_counter()
         self._validate_params()
@@ -230,6 +318,13 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self.preprocessor_ = MixedDataEncoder(
             encoding=self.encoding,
             max_bins=self.max_bins,
+            numeric_binning=self.numeric_binning,
+            prebin_count=self.prebin_count,
+            bin_complexity_penalty=self.bin_complexity_penalty,
+            optimal_screening_threshold=self.optimal_screening_threshold,
+            optimal_min_bin_fraction=self.optimal_min_bin_fraction,
+            optimal_min_events=self.optimal_min_events,
+            optimal_min_nonevents=self.optimal_min_nonevents,
             smoothing=self.smoothing,
             cv=self.cv,
             optimization=self.optimization,
@@ -246,14 +341,43 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             n_jobs=self.n_jobs,
             random_state=self.random_state,
         )
-        encoded = self.preprocessor_.fit_transform(X, y)
-        self.collapse_projector_ = _CollapseProjector.fit(
-            encoded,
-            self.preprocessor_.feature_groups_,
-            self.preprocessor_.n_features_in_,
-        )
+        n_rows = int(len(X))
+        n_input_features = int(X.shape[1])
+        if return_training_output:
+            preprocessing_indices = np.arange(n_rows, dtype=np.int64)
+            encoded = self.preprocessor_.fit_transform(X, y)
+            clustering_indices = preprocessing_indices
+        else:
+            clustering_size = self._resolve_clustering_sample_size(
+                n_rows,
+                n_input_features,
+            )
+            preprocessing_size = self._resolve_preprocessing_sample_size(
+                n_rows,
+                clustering_size,
+            )
+            preprocessing_indices = self._clustering_sample_indices(
+                y,
+                n_rows,
+                preprocessing_size,
+            )
+            X_pre = self._take_rows(X, preprocessing_indices)
+            y_pre = None if y is None else np.asarray(y)[preprocessing_indices]
+            encoded_pre = self.preprocessor_.fit_transform(X_pre, y_pre)
+            if clustering_size >= preprocessing_size:
+                clustering_indices = preprocessing_indices
+                encoded = encoded_pre
+            else:
+                local_indices = self._clustering_sample_indices(
+                    y_pre,
+                    preprocessing_size,
+                    clustering_size,
+                )
+                clustering_indices = preprocessing_indices[local_indices]
+                encoded = encoded_pre[local_indices]
         preprocessing_seconds = time.perf_counter() - preprocessing_started
-        self.n_samples_fit_ = int(encoded.shape[0])
+        self.preprocessing_sample_rows_ = int(len(preprocessing_indices))
+        self.n_samples_fit_ = n_rows
         self.n_features_in_ = self.preprocessor_.n_features_in_
         self.feature_names_in_ = self.preprocessor_.feature_names_in_.copy()
 
@@ -262,10 +386,12 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         profiling_seconds = time.perf_counter() - profiling_started
 
         collapse_started = time.perf_counter()
-        representative_matrix = self._collapse_groups(
-            encoded,
-            self.preprocessor_.feature_groups_,
-            self.n_features_in_,
+        self.collapse_projector_, representative_matrix = (
+            _CollapseProjector.fit_transform(
+                encoded,
+                self.preprocessor_.feature_groups_,
+                self.n_features_in_,
+            )
         )
         collapse_seconds = time.perf_counter() - collapse_started
 
@@ -287,7 +413,13 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         )
         threshold, proportion = self._clustering_controls()
         active_matrix = representative_matrix[:, self.active_feature_indices_]
-        clustering_matrix = self._clustering_view(active_matrix)
+        if return_training_output:
+            clustering_matrix = self._clustering_view(active_matrix)
+            selection_y = y
+        else:
+            clustering_matrix = active_matrix
+            self.clustering_sample_rows_ = int(len(clustering_indices))
+            selection_y = None if y is None else np.asarray(y)[clustering_indices]
         clustering_started = time.perf_counter()
         local_model = cluster_variables(
             clustering_matrix,
@@ -312,7 +444,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         clustering_seconds = time.perf_counter() - clustering_started
 
         selection_started = time.perf_counter()
-        self._select_representatives(y)
+        self._select_representatives(selection_y, representative_matrix)
         selection_seconds = time.perf_counter() - selection_started
 
         output_started = time.perf_counter()
@@ -340,6 +472,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         return self
 
     def _profile_input(self, X: Any) -> pd.DataFrame:
+        cached = getattr(self.preprocessor_, "input_profile_", None)
+        if cached is not None and len(cached) == self.n_features_in_:
+            return cached.copy(deep=False)
+
         if isinstance(X, pd.DataFrame):
             frame = X.loc[:, list(self.feature_names_in_)]
         else:
@@ -463,9 +599,21 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             ),
             max_second_eigenvalue=model.max_second_eigenvalue,
             proportion=model.proportion,
+            intercluster_correlation=(
+                None
+                if model.intercluster_correlation is None
+                else model.intercluster_correlation.copy()
+            ),
+            structure_summary=(
+                None if model.structure_summary is None else dict(model.structure_summary)
+            ),
         )
 
-    def _select_representatives(self, y: Any | None) -> None:
+    def _select_representatives(
+        self,
+        y: Any | None,
+        representative_matrix: np.ndarray,
+    ) -> None:
         table = self.cluster_model_.feature_table.copy()
         quality = np.nan_to_num(
             self.preprocessor_.original_feature_quality_,
@@ -498,17 +646,92 @@ class VarClusACE(TransformerMixin, BaseEstimator):
 
         selected: list[int] = []
         representatives: dict[int, int] = {}
-        for cluster_id, group in table.groupby("cluster", sort=True):
-            cluster_id = int(cluster_id)
+        incremental_scores: dict[int, float] = {}
+        complementarity_weight = self._resolve_complementarity_weight(
+            y,
+            signal_strength,
+        )
+        residual_state = self._prepare_incremental_residual(
+            representative_matrix,
+            y,
+            table,
+        )
+
+        grouped = {
+            int(cluster_id): group.copy()
+            for cluster_id, group in table.groupby("cluster", sort=True)
+        }
+        cluster_order = sorted(
+            grouped,
+            key=lambda cluster_id: (
+                float(grouped[cluster_id]["predictive_score"].max()),
+                float(grouped[cluster_id]["selection_score"].max()),
+            ),
+            reverse=True,
+        )
+        for cluster_id in cluster_order:
+            group = grouped[cluster_id]
             n_keep = self._resolve_representatives_for_cluster(cluster_id, group)
             representatives[cluster_id] = n_keep
-            chosen = group.sort_values(
-                ["selection_score", "rs_ratio", "feature_index"],
-                ascending=[False, True, True],
-            ).head(n_keep)
-            selected.extend(chosen["feature_index"].astype(int).tolist())
+            remaining = group.copy()
+            for _ in range(n_keep):
+                if remaining.empty:
+                    break
+                candidate_indices = remaining["feature_index"].to_numpy(dtype=int)
+                incremental = self._incremental_scores(
+                    residual_state,
+                    candidate_indices,
+                )
+                base = remaining["selection_score"].to_numpy(dtype=float)
+                combined = (
+                    (1.0 - complementarity_weight) * base
+                    + complementarity_weight * incremental
+                )
+                order = np.lexsort(
+                    (
+                        remaining["feature_index"].to_numpy(dtype=int),
+                        remaining["rs_ratio"].to_numpy(dtype=float),
+                        -combined,
+                    )
+                )
+                chosen_position = int(order[0])
+                chosen_index = int(candidate_indices[chosen_position])
+                selected.append(chosen_index)
+                incremental_scores[chosen_index] = float(
+                    incremental[chosen_position]
+                )
+                self._update_incremental_residual(
+                    residual_state,
+                    chosen_index,
+                )
+                remaining = remaining.loc[
+                    remaining["feature_index"] != chosen_index
+                ]
 
         selected = sorted(set(selected))
+
+        # Supervised guardrail: clustering is a compression device, not a reason
+        # to discard the strongest standalone predictors.  Preserve a compact
+        # set of the best OOF predictors even when several fall in one cluster.
+        # This makes the default selector predictive-first while the residual
+        # score above still rewards complementary information.
+        predictive_guardrail: list[int] = []
+        if (
+            self.predictive_guardrail
+            and y is not None
+            and self.preprocessor_.target_type_ == "binary"
+            and signal_strength > 0.0
+            and self.active_feature_indices_.size
+        ):
+            active = np.asarray(self.active_feature_indices_, dtype=np.int64)
+            guard_count = min(10, max(1, int(np.ceil(np.sqrt(len(active))))))
+            order = np.lexsort((active, -predictive_score[active], -quality[active]))
+            predictive_guardrail = [
+                int(index) for index in active[order[:guard_count]]
+                if quality[int(index)] > 0.0
+            ]
+            selected = sorted(set(selected).union(predictive_guardrail))
+
         if not selected and self.active_feature_indices_.size:
             if table.empty:
                 selected = [int(self.active_feature_indices_[0])]
@@ -523,6 +746,9 @@ class VarClusACE(TransformerMixin, BaseEstimator):
                 ]
 
         self.representatives_per_cluster_ = representatives
+        self.predictive_guardrail_features_ = self.feature_names_in_[
+            np.asarray(predictive_guardrail, dtype=np.int64)
+        ]
         self.signal_strength_ = float(signal_strength)
         self.supervised_weight_ = float(weight)
         self.selected_feature_indices_ = np.asarray(selected, dtype=np.int64)
@@ -542,6 +768,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             else self.selected_encoded_features_.copy()
         )
 
+        table["incremental_score"] = (
+            table["feature_index"].map(incremental_scores).fillna(0.0)
+        )
+        table["complementarity_weight"] = float(complementarity_weight)
         table["status"] = [
             self.feature_status_[int(index)]
             for index in table["feature_index"].to_numpy(dtype=int)
@@ -564,6 +794,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
                 "predictive_score": predictive_score[rejected_indices],
                 "structural_score": 0.0,
                 "selection_score": 0.0,
+                "incremental_score": 0.0,
+                "complementarity_weight": float(complementarity_weight),
                 "status": self.feature_status_[rejected_indices],
                 "eligible": False,
                 "selected": False,
@@ -606,6 +838,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "optimization": self.preprocessor_.optimization_,
             "quality": self.quality_,
             "preprocessing_n_jobs": int(self.preprocessor_.n_jobs_),
+            "preprocessing_sample_rows": int(self.preprocessing_sample_rows_),
             "clustering_sample_rows": int(self.clustering_sample_rows_),
             "backend": self.backend_,
             "screening": self.screening,
@@ -615,7 +848,10 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "proportion": self.cluster_model_.proportion,
             "representatives_per_cluster": representatives,
             "supervised_weight": weight,
+            "complementarity_weight": complementarity_weight,
             "signal_strength": signal_strength,
+            "predictive_guardrail": bool(self.predictive_guardrail),
+            "predictive_guardrail_count": len(predictive_guardrail),
         }
         self.diagnostics_ = {
             "n_input_features": int(self.n_features_in_),
@@ -624,12 +860,19 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "screening_summary": self.screening_summary_.copy(),
             "n_encoded_features": int(len(encoded_names)),
             "n_clusters": int(len(self.cluster_model_.clusters)),
+            "sas_cluster_summary": dict(self.cluster_model_.structure_summary or {}),
             "n_selected_original_features": int(len(self.selected_feature_indices_)),
+            "predictive_guardrail": bool(self.predictive_guardrail),
+            "predictive_guardrail_count": int(len(predictive_guardrail)),
             "n_selected_encoded_features": int(len(self.selected_encoded_indices_)),
             "target_type": self.preprocessor_.target_type_,
             "encoding_mode": self.preprocessor_.mode_,
             "quality": self.quality_,
             "preprocessing_n_jobs": int(self.preprocessor_.n_jobs_),
+            "preprocessing_sample_rows": int(self.preprocessing_sample_rows_),
+            "preprocessing_sample_fraction": float(
+                self.preprocessing_sample_rows_ / max(self.n_samples_fit_, 1)
+            ),
             "clustering_sample_rows": int(self.clustering_sample_rows_),
             "clustering_sample_fraction": float(
                 self.clustering_sample_rows_ / max(self.n_samples_fit_, 1)
@@ -644,6 +887,123 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             "gpu_used": bool(self.gpu_used_),
             "output": self.output,
         }
+
+    def _resolve_complementarity_weight(
+        self,
+        y: Any | None,
+        signal_strength: float,
+    ) -> float:
+        if not isinstance(self.predictive_guardrail, (bool, np.bool_)):
+            raise ValueError("predictive_guardrail must be a boolean.")
+        if self.complementarity_weight != "auto":
+            value = float(self.complementarity_weight)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(
+                    "complementarity_weight must be in [0, 1] or 'auto'."
+                )
+            return value
+        if (
+            y is None
+            or self.preprocessor_.target_type_ != "binary"
+            or signal_strength <= 0.0
+        ):
+            return 0.0
+        return float(0.25 + 0.30 * signal_strength)
+
+    def _prepare_incremental_residual(
+        self,
+        representative_matrix: np.ndarray,
+        y: Any | None,
+        table: pd.DataFrame,
+    ) -> dict[str, Any] | None:
+        if (
+            y is None
+            or self.preprocessor_.target_type_ != "binary"
+            or table.empty
+        ):
+            return None
+        target = np.asarray(y)
+        classes = np.unique(target)
+        if classes.size != 2:
+            return None
+        target_binary = (target == classes[-1]).astype(np.float64)
+        n_rows = len(target_binary)
+        sample_size = min(n_rows, 20_000)
+        if sample_size < n_rows:
+            rng = np.random.default_rng(self.random_state)
+            positives = np.flatnonzero(target_binary == 1.0)
+            negatives = np.flatnonzero(target_binary == 0.0)
+            n_pos = max(1, int(round(sample_size * len(positives) / n_rows)))
+            n_pos = min(n_pos, len(positives))
+            n_neg = min(sample_size - n_pos, len(negatives))
+            indices = np.concatenate(
+                [
+                    rng.choice(positives, size=n_pos, replace=False),
+                    rng.choice(negatives, size=n_neg, replace=False),
+                ]
+            )
+            indices.sort()
+        else:
+            indices = np.arange(n_rows)
+
+        feature_indices = table["feature_index"].to_numpy(dtype=int)
+        values = np.asarray(
+            representative_matrix[np.ix_(indices, feature_indices)],
+            dtype=np.float64,
+        )
+        means = values.mean(axis=0)
+        scales = values.std(axis=0)
+        scales = np.where(scales > _EPS, scales, 1.0)
+        values = (values - means) / scales
+        target_sample = target_binary[indices]
+        target_sample -= target_sample.mean()
+        target_scale = target_sample.std()
+        if target_scale <= _EPS:
+            return None
+        residual = target_sample / target_scale
+        positions = {
+            int(feature_index): position
+            for position, feature_index in enumerate(feature_indices)
+        }
+        return {
+            "values": values,
+            "positions": positions,
+            "residual": residual,
+        }
+
+    @staticmethod
+    def _incremental_scores(
+        state: dict[str, Any] | None,
+        feature_indices: np.ndarray,
+    ) -> np.ndarray:
+        if state is None or feature_indices.size == 0:
+            return np.zeros(len(feature_indices), dtype=np.float64)
+        positions = np.asarray(
+            [state["positions"][int(index)] for index in feature_indices],
+            dtype=np.int64,
+        )
+        values = state["values"][:, positions]
+        residual = state["residual"]
+        scores = np.abs(values.T @ residual) / max(len(residual), 1)
+        return np.clip(scores, 0.0, 1.0)
+
+    @staticmethod
+    def _update_incremental_residual(
+        state: dict[str, Any] | None,
+        feature_index: int,
+    ) -> None:
+        if state is None:
+            return
+        position = state["positions"].get(int(feature_index))
+        if position is None:
+            return
+        values = state["values"][:, int(position)]
+        denominator = float(values @ values)
+        if denominator <= _EPS:
+            return
+        residual = state["residual"]
+        coefficient = float(values @ residual) / denominator
+        state["residual"] = residual - coefficient * values
 
     def _predictive_scores(
         self,
@@ -677,9 +1037,38 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def _resolve_quality(self, n_features: int, n_samples: int | None = None) -> str:
         if self.quality != "auto":
             return self.quality
-        if n_features > 128 or (n_samples is not None and n_samples >= 25_000):
+        # classical variable clustering semantics are the default priority. Sampling already
+        # bounds row cost, so keep iterative reassignment for ordinary widths.
+        # Reserve the approximate fast path for genuinely ultra-wide matrices.
+        if n_features > 1024:
             return "fast"
+        if n_features <= 64:
+            return "exact"
         return "balanced"
+
+    def _resolve_preprocessing_sample_size(
+        self,
+        n_rows: int,
+        clustering_rows: int,
+    ) -> int:
+        if self.preprocessing_sample_size is None:
+            return n_rows
+        if self.preprocessing_sample_size != "auto":
+            return min(
+                n_rows,
+                max(2, int(self.preprocessing_sample_size)),
+            )
+        if n_rows <= 50_000:
+            return n_rows
+        target = max(20_000, min(50_000, int(clustering_rows) * 4))
+        return min(n_rows, target)
+
+    @staticmethod
+    def _take_rows(X: Any, indices: np.ndarray) -> Any:
+        if isinstance(X, pd.DataFrame):
+            return X.iloc[indices].reset_index(drop=True)
+        array = np.asarray(X)
+        return array[indices]
 
     def _resolve_clustering_sample_size(self, n_rows: int, n_features: int) -> int:
         if self.clustering_sample_size is None:
@@ -691,6 +1080,43 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         target = int(150_000_000 / max(n_features * n_features, 1))
         return min(n_rows, max(5_000, min(25_000, target)))
 
+    def _clustering_sample_indices(
+        self,
+        y: Any | None,
+        n_rows: int,
+        sample_size: int,
+    ) -> np.ndarray:
+        if sample_size >= n_rows:
+            return np.arange(n_rows, dtype=np.int64)
+        rng = np.random.default_rng(self.random_state)
+        target = None if y is None else np.asarray(y)
+        if target is None or target.ndim != 1 or len(target) != n_rows:
+            return np.sort(rng.choice(n_rows, size=sample_size, replace=False)).astype(np.int64)
+        classes, inverse, counts = np.unique(target, return_inverse=True, return_counts=True)
+        if len(classes) < 2:
+            return np.sort(rng.choice(n_rows, size=sample_size, replace=False)).astype(np.int64)
+        raw = sample_size * counts.astype(np.float64) / float(n_rows)
+        per_class = np.minimum(np.floor(raw).astype(np.int64), counts)
+        remainder = int(sample_size - per_class.sum())
+        if remainder > 0:
+            order = np.argsort(-(raw - per_class))
+            for class_index in order:
+                if remainder <= 0:
+                    break
+                available = int(counts[class_index] - per_class[class_index])
+                if available <= 0:
+                    continue
+                take = min(available, remainder)
+                per_class[class_index] += take
+                remainder -= take
+        pieces = []
+        for class_index, take in enumerate(per_class):
+            if take > 0:
+                candidates = np.flatnonzero(inverse == class_index)
+                pieces.append(rng.choice(candidates, size=int(take), replace=False))
+        if not pieces:
+            return np.sort(rng.choice(n_rows, size=sample_size, replace=False)).astype(np.int64)
+        return np.sort(np.concatenate(pieces)).astype(np.int64)
     def _clustering_view(self, matrix: np.ndarray) -> np.ndarray:
         n_rows, n_features = matrix.shape
         sample_size = self._resolve_clustering_sample_size(n_rows, n_features)
@@ -718,8 +1144,12 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             return 1
         eigenvalue_2 = float(row.iloc[0]["eigenvalue_2"])
         variance_proportion = float(row.iloc[0]["variance_proportion"])
-        if eigenvalue_2 >= 0.75 or (
-            len(group) >= 5 and variance_proportion < 0.60
+        # Final classical variable clustering-style clusters are intended to be approximately
+        # one-dimensional. Keep one representative by default. A second is
+        # justified only when the final cluster is still structurally weak,
+        # not merely because its second eigenvalue is moderately large.
+        if eigenvalue_2 > 0.95 or (
+            len(group) >= 8 and variance_proportion < 0.50
         ):
             return min(2, len(group))
         return 1
@@ -788,7 +1218,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             or signal_strength <= 0.0
         ):
             return 0.0
-        return float(0.35 + 0.30 * signal_strength)
+        return float(0.55 + 0.30 * signal_strength)
 
     def _validate_params(self) -> None:
         if self.output not in {"encoded", "original"}:
@@ -837,6 +1267,12 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             if not 0.0 <= value <= 1.0:
                 raise ValueError(
                     "supervised_weight must be in [0, 1] or 'auto'."
+                )
+        if self.complementarity_weight != "auto":
+            value = float(self.complementarity_weight)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(
+                    "complementarity_weight must be in [0, 1] or 'auto'."
                 )
         if (
             self.clustering_sample_size != "auto"
