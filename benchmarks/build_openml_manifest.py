@@ -16,6 +16,64 @@ SUITES = (
     (271, "AutoML_Benchmark_All_Classification"),
 )
 
+# OpenML-150 is a quality/diversity gate, not the billion-scale systems gate.
+# Bound raw materialization before any dataset download so CI cannot be killed
+# by one multi-GB ARFF. Scale is tested separately by the streaming benchmark.
+MAX_MANIFEST_ROWS = 200_000
+MAX_MANIFEST_FEATURES = 500
+MAX_MANIFEST_CELLS = 20_000_000
+
+
+def _find_column(frame: pd.DataFrame, *candidates: str) -> str | None:
+    normalized = {
+        str(column).lower().replace("_", "").replace(" ", ""): str(column)
+        for column in frame.columns
+    }
+    for candidate in candidates:
+        key = candidate.lower().replace("_", "").replace(" ", "")
+        if key in normalized:
+            return normalized[key]
+    return None
+
+
+def _apply_materialization_bounds(listing: pd.DataFrame) -> pd.DataFrame:
+    rows_col = _find_column(
+        listing,
+        "NumberOfInstances",
+        "number_of_instances",
+        "instances",
+    )
+    features_col = _find_column(
+        listing,
+        "NumberOfFeatures",
+        "number_of_features",
+        "features",
+    )
+    if rows_col is None or features_col is None:
+        print(
+            "OpenML task listing did not expose instance/feature qualities; "
+            "materialization bounds could not be applied from metadata."
+        )
+        return listing
+
+    rows = pd.to_numeric(listing[rows_col], errors="coerce")
+    features = pd.to_numeric(listing[features_col], errors="coerce")
+    known = rows.notna() & features.notna()
+    within = (
+        (rows <= MAX_MANIFEST_ROWS)
+        & (features <= MAX_MANIFEST_FEATURES)
+        & (rows * features <= MAX_MANIFEST_CELLS)
+    )
+    keep = ~known | within
+    filtered = listing.loc[keep].copy()
+    print(
+        "OpenML manifest materialization filter: "
+        f"{len(filtered)} / {len(listing)} active tasks retained "
+        f"(rows<={MAX_MANIFEST_ROWS:,}, features<={MAX_MANIFEST_FEATURES:,}, "
+        f"cells<={MAX_MANIFEST_CELLS:,})."
+    )
+    return filtered
+
 
 def collect_tasks(limit: int) -> list[dict]:
     listing = openml.tasks.list_tasks(
@@ -35,6 +93,10 @@ def collect_tasks(limit: int) -> list[dict]:
             listing = listing.loc[active].copy()
     if listing.empty:
         raise RuntimeError("OpenML returned no active classification tasks.")
+
+    listing = _apply_materialization_bounds(listing)
+    if listing.empty:
+        raise RuntimeError("OpenML materialization bounds removed every task.")
 
     task_col = "tid" if "tid" in listing.columns else "task_id"
     data_col = "did" if "did" in listing.columns else "dataset_id"
@@ -122,6 +184,11 @@ def main() -> int:
             {"id": suite_id, "name": name}
             for suite_id, name in SUITES
         ],
+        "materialization_bounds": {
+            "max_rows": MAX_MANIFEST_ROWS,
+            "max_features": MAX_MANIFEST_FEATURES,
+            "max_cells": MAX_MANIFEST_CELLS,
+        },
         "datasets": tasks,
     }
     args.output.write_text(
