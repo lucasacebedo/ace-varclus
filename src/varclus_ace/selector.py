@@ -1155,7 +1155,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         # one-dimensional. Keep one representative by default. A second is
         # justified only when the final cluster is still structurally weak,
         # not merely because its second eigenvalue is moderately large.
-        if eigenvalue_2 > 0.80 or (
+        if eigenvalue_2 > 0.95 or (
             len(group) >= 8 and variance_proportion < 0.50
         ):
             return min(2, len(group))
