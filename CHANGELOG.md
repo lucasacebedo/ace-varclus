@@ -2,6 +2,7 @@
 
 ## 0.5.0a4 - 2026-12-15
 
+- Add an explicit one-bin OOF null model so sparse/degenerate training folds degrade to zero incremental signal instead of failing an entire dataset; missingness may still remain predictive as its own bin.
 - Stabilize undersupported numeric bins by force-merging them with the adjacent bin that causes the smallest true IV loss, instead of discarding the entire non-monotonic candidate path.
 - Expand native optimal-binning search to 16 bins in fast mode, 20 in balanced mode, and 32 in thorough mode; the additional search is performed on tiny prebin sufficient statistics and does not add another row scan.
 - Lower the default optimal-screening threshold from 0.01 to 0.0025 so weak nonlinear signal is not discarded before the native engine can evaluate it.

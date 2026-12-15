@@ -279,7 +279,11 @@ def fit_binary_optimal_woe(
     fold_ids = np.asarray(fold_ids, dtype=np.int32)
     n_rows = max(len(y), 1)
     n_folds = int(fold_ids.max() + 1)
-    candidate_bin_counts = sorted({max(2, int(v)) for v in candidate_bin_counts})
+    # Include the one-bin null model so cross-fitting cannot fail
+    # merely because one training fold has insufficient support for a split.
+    candidate_bin_counts = sorted(
+        {1, *(max(2, int(v)) for v in candidate_bin_counts)}
+    )
     min_bin_fraction = float(min_bin_fraction)
     min_events = int(min_events)
     min_nonevents = int(min_nonevents)

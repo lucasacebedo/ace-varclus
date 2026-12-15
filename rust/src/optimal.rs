@@ -789,16 +789,18 @@ fn fit_impl(
     }
     let n_folds = max_fold as usize + 1;
 
-    let mut candidates: Vec<usize> = candidate_bins
-        .iter()
-        .copied()
-        .filter(|&value| value >= 2)
-        .collect();
+    // Always include the null model: one finite bin. It is the
+    // mathematically valid OOF fallback when a training fold cannot support
+    // two stable cuts. Missingness remains a separate bin when present.
+    let mut candidates: Vec<usize> = vec![1];
+    candidates.extend(
+        candidate_bins
+            .iter()
+            .copied()
+            .filter(|&value| value >= 2),
+    );
     candidates.sort_unstable();
     candidates.dedup();
-    if candidates.is_empty() {
-        return Err("candidate_bin_counts must contain at least one value >= 2".to_string());
-    }
 
     let mut sorted_finite_indices: Vec<usize> = values
         .iter()

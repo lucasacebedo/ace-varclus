@@ -3,6 +3,7 @@ import pandas as pd
 from sklearn.metrics import roc_auc_score
 
 from varclus_ace import MixedDataEncoder, VarClusACE
+from varclus_ace._optimal_binning import fit_binary_optimal_woe
 from varclus_ace._backend import native_available
 
 
@@ -190,3 +191,34 @@ def test_native_guardrails_preserve_nonmonotonic_u_shape_signal():
     if native_available():
         assert row["binning_engine"] == "rust_native_oof"
         assert row["native_error"] is None
+
+
+
+def test_optimal_binning_uses_one_bin_null_model_when_a_fold_cannot_split():
+    n = 500
+    fold_ids = np.arange(n, dtype=np.int32) % 5
+    values = np.zeros(n, dtype=np.float64)
+    varied = np.flatnonzero(fold_ids == 0)
+    values[varied] = np.linspace(1.0, 3.0, len(varied))
+    y = (np.arange(n) % 2).astype(np.int8)
+
+    result = fit_binary_optimal_woe(
+        values,
+        y,
+        fold_ids,
+        candidate_bin_counts=[2, 3, 4, 6],
+        alphas=[0.5, 2.0],
+        woe_clip=8.0,
+        bin_penalty=0.0002,
+        prebin_count=32,
+        has_missing=False,
+        min_bin_fraction=0.01,
+        min_events=5,
+        min_nonevents=5,
+    )
+
+    assert 1 in result["candidate_bins"]
+    assert result["n_bins"] >= 1
+    assert np.isfinite(result["oof"]).all()
+    assert np.isfinite(result["loss"])
+    assert np.isfinite(result["baseline_loss"])
