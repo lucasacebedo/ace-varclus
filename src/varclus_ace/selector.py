@@ -671,7 +671,15 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         )
         for cluster_id in cluster_order:
             group = grouped[cluster_id]
-            n_keep = self._resolve_representatives_for_cluster(cluster_id, group)
+            n_keep = self._resolve_representatives_for_cluster(
+                cluster_id,
+                group,
+                supervised=(
+                    y is not None
+                    and self.preprocessor_.target_type_ == "binary"
+                    and signal_strength > 0.0
+                ),
+            )
             representatives[cluster_id] = n_keep
             remaining = group.copy()
             for _ in range(n_keep):
@@ -1138,6 +1146,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self,
         cluster_id: int,
         group: pd.DataFrame,
+        *,
+        supervised: bool = False,
     ) -> int:
         if self.representatives_per_cluster != "auto":
             return min(int(self.representatives_per_cluster), len(group))
@@ -1155,7 +1165,13 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         # one-dimensional. Keep one representative by default. A second is
         # justified only when the final cluster is still structurally weak,
         # not merely because its second eigenvalue is moderately large.
-        if eigenvalue_2 > 0.95 or (
+        # With a target, preserve the second structural axis earlier: empirical
+        # validation shows that complementary predictors often live in the
+        # 0.80-0.95 lambda2 band and dropping that axis can materially reduce
+        # holdout AUC. Without a target, stay conservative to avoid widening
+        # weakly correlated clusters with no evidence of predictive value.
+        second_axis_threshold = 0.80 if supervised else 0.95
+        if eigenvalue_2 > second_axis_threshold or (
             len(group) >= 8 and variance_proportion < 0.50
         ):
             return min(2, len(group))

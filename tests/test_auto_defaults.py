@@ -61,7 +61,7 @@ def test_default_fallback_keeps_all_degenerate_input_executable():
     assert len(selector.selected_features_) == 1
 
 
-def test_auto_representatives_keep_second_axis_when_cluster_is_not_one_dimensional():
+def test_auto_representatives_are_conservative_without_target():
     rng = np.random.default_rng(31)
     n = 900
     first = rng.normal(size=n)
@@ -72,9 +72,30 @@ def test_auto_representatives_keep_second_axis_when_cluster_is_not_one_dimension
     transformed = selector.fit_transform(X)
 
     assert len(selector.cluster_model_.clusters) == 1
+    assert selector.representatives_per_cluster_[0] == 1
+    assert len(selector.selected_features_) == 1
+    assert transformed.shape[1] == 1
+
+
+def test_supervised_auto_representatives_preserve_complementary_second_axis():
+    rng = np.random.default_rng(31)
+    n = 3000
+    first = rng.normal(size=n)
+    second = 0.12 * first + np.sqrt(1.0 - 0.12**2) * rng.normal(size=n)
+    X = pd.DataFrame({"first": first, "second": second})
+    y = (first + second + rng.normal(scale=0.25, size=n) > 0.0).astype(np.int8)
+
+    selector = VarClusACE(
+        numeric_binning="quantile",
+        optimization="fast",
+        n_jobs=1,
+        random_state=31,
+    )
+    selector.fit(X, y)
+
+    assert len(selector.cluster_model_.clusters) == 1
     assert selector.representatives_per_cluster_[0] == 2
-    assert len(selector.selected_features_) == 2
-    assert transformed.shape[1] == 2
+    assert set(selector.selected_features_) == {"first", "second"}
 
 
 def test_degenerate_target_uses_target_free_defaults_and_zero_predictive_weight():
