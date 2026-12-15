@@ -163,7 +163,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         numeric_binning: str = "optimal",
         prebin_count: int = 64,
         bin_complexity_penalty: float = 0.0002,
-        optimal_screening_threshold: float = 0.01,
+        optimal_screening_threshold: float = 0.0025,
         optimal_min_bin_fraction: float = 0.01,
         optimal_min_events: int = 5,
         optimal_min_nonevents: int = 5,
@@ -671,7 +671,16 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         )
         for cluster_id in cluster_order:
             group = grouped[cluster_id]
-            n_keep = self._resolve_representatives_for_cluster(cluster_id, group)
+            n_keep = self._resolve_representatives_for_cluster(
+                cluster_id,
+                group,
+                supervised=(
+                    y is not None
+                    and self.preprocessor_.target_type_
+                    in {"binary", "multiclass", "continuous"}
+                    and signal_strength > 0.0
+                ),
+            )
             representatives[cluster_id] = n_keep
             remaining = group.copy()
             for _ in range(n_keep):
@@ -1037,13 +1046,20 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     def _resolve_quality(self, n_features: int, n_samples: int | None = None) -> str:
         if self.quality != "auto":
             return self.quality
-        # classical variable clustering semantics are the default priority. Sampling already
-        # bounds row cost, so keep iterative reassignment for ordinary widths.
-        # Reserve the approximate fast path for genuinely ultra-wide matrices.
+        # Use the exact SAS-style refinement only when the matrix is narrow
+        # enough that spectral work stays cheap even on very large samples.
+        # Ordinary widths use balanced refinement; wide or merely large
+        # interactive workloads use the fast path.
         if n_features > 1024:
             return "fast"
-        if n_features <= 64:
-            return "exact"
+        if n_samples is not None and n_samples >= 250_000:
+            if n_features <= 64:
+                return "exact"
+            if n_features <= 256:
+                return "balanced"
+            return "fast"
+        if (n_samples is not None and n_samples >= 25_000) or n_features > 128:
+            return "fast"
         return "balanced"
 
     def _resolve_preprocessing_sample_size(
@@ -1131,6 +1147,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         self,
         cluster_id: int,
         group: pd.DataFrame,
+        *,
+        supervised: bool = False,
     ) -> int:
         if self.representatives_per_cluster != "auto":
             return min(int(self.representatives_per_cluster), len(group))
@@ -1148,7 +1166,13 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         # one-dimensional. Keep one representative by default. A second is
         # justified only when the final cluster is still structurally weak,
         # not merely because its second eigenvalue is moderately large.
-        if eigenvalue_2 > 0.95 or (
+        # With a target, preserve the second structural axis earlier: empirical
+        # validation shows that complementary predictors often live in the
+        # 0.80-0.95 lambda2 band and dropping that axis can materially reduce
+        # holdout AUC. Without a target, stay conservative to avoid widening
+        # weakly correlated clusters with no evidence of predictive value.
+        second_axis_threshold = 0.80 if supervised else 0.95
+        if eigenvalue_2 > second_axis_threshold or (
             len(group) >= 8 and variance_proportion < 0.50
         ):
             return min(2, len(group))
