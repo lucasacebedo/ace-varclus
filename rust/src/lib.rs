@@ -455,6 +455,7 @@ fn optimal_binary_woe<'py>(
     dict.set_item("trend", result.trend)?;
     dict.set_item("n_unique", result.n_unique)?;
     dict.set_item("n_missing", result.n_missing)?;
+    dict.set_item("prebin_strategy", result.prebin_strategy)?;
     dict.set_item("engine", "rust_native_oof")?;
     Ok(dict)
 }
