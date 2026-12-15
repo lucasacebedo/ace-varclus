@@ -676,7 +676,8 @@ class VarClusACE(TransformerMixin, BaseEstimator):
                 group,
                 supervised=(
                     y is not None
-                    and self.preprocessor_.target_type_ == "binary"
+                    and self.preprocessor_.target_type_
+                    in {"binary", "multiclass", "continuous"}
                     and signal_strength > 0.0
                 ),
             )

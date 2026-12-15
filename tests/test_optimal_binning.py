@@ -194,6 +194,35 @@ def test_native_guardrails_preserve_nonmonotonic_u_shape_signal():
 
 
 
+def test_separable_signal_relaxes_guardrails_before_using_null_model():
+    n = 4000
+    values = np.linspace(-3.0, 3.0, n, dtype=np.float64)
+    y = (values > 1.2).astype(np.int8)
+    fold_ids = np.arange(n, dtype=np.int32) % 5
+
+    result = fit_binary_optimal_woe(
+        values,
+        y,
+        fold_ids,
+        candidate_bin_counts=[2, 3, 4, 6, 8, 12, 16, 20],
+        alphas=[0.5, 2.0],
+        woe_clip=8.0,
+        bin_penalty=0.0002,
+        prebin_count=64,
+        has_missing=False,
+        min_bin_fraction=0.01,
+        min_events=5,
+        min_nonevents=5,
+    )
+
+    auc = roc_auc_score(y, result["oof"])
+    auc = max(float(auc), 1.0 - float(auc))
+    assert result["n_bins"] >= 2
+    assert bool(result["guardrails_relaxed"])
+    assert auc >= 0.99
+    assert result["quality"] >= 0.90
+
+
 def test_optimal_binning_uses_one_bin_null_model_when_a_fold_cannot_split():
     n = 500
     fold_ids = np.arange(n, dtype=np.int32) % 5

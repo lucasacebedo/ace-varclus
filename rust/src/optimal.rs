@@ -770,6 +770,7 @@ fn fit_impl(
     mode_target: bool,
     output_rows: Option<&[usize]>,
     relaxed: bool,
+    allow_null_model: bool,
 ) -> Result<NativeOptimalOutput, String> {
     if values.len() != y.len() || values.len() != fold_ids.len() {
         return Err("values, y and fold_ids must have identical lengths".to_string());
@@ -789,16 +790,20 @@ fn fit_impl(
     }
     let n_folds = max_fold as usize + 1;
 
-    // Always include the null model: one finite bin. It is the
-    // mathematically valid OOF fallback when a training fold cannot support
-    // two stable cuts. Missingness remains a separate bin when present.
-    let mut candidates: Vec<usize> = vec![1];
-    candidates.extend(
+    // Search informative partitions first. The one-bin null model is a
+    // last-resort OOF fallback only after a relaxed k>=2 search also fails.
+    // Mixing k=1 into the main grid can make a perfectly stable null model
+    // suppress deterministic or near-separable signals whose edge bins violate
+    // event/non-event floors.
+    let mut candidates: Vec<usize> = if allow_null_model {
+        vec![1]
+    } else {
         candidate_bins
             .iter()
             .copied()
-            .filter(|&value| value >= 2),
-    );
+            .filter(|&value| value >= 2)
+            .collect()
+    };
     candidates.sort_unstable();
     candidates.dedup();
 
@@ -892,7 +897,7 @@ fn fit_impl(
                 values,
                 y,
                 fold_ids,
-                &candidates,
+                candidate_bins,
                 alphas,
                 woe_clip,
                 bin_penalty,
@@ -904,9 +909,30 @@ fn fit_impl(
                 mode_target,
                 output_rows,
                 true,
+                false,
             );
         }
-        None => return Err("native optimal binning could not build a complete OOF candidate".to_string()),
+        None if !allow_null_model => {
+            return fit_impl(
+                values,
+                y,
+                fold_ids,
+                &[1],
+                alphas,
+                woe_clip,
+                bin_penalty,
+                prebin_count,
+                has_missing,
+                0.0,
+                0,
+                0,
+                mode_target,
+                output_rows,
+                true,
+                true,
+            );
+        }
+        None => return Err("native optimal binning could not build even the one-bin OOF fallback".to_string()),
     };
 
     let mut fold_states: Vec<(Vec<f64>, Vec<f64>, usize)> =
@@ -1077,6 +1103,7 @@ pub fn fit_binary_optimal(
         min_nonevents,
         mode_target,
         output_rows,
+        false,
         false,
     )
 }

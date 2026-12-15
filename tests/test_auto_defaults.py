@@ -98,6 +98,48 @@ def test_supervised_auto_representatives_preserve_complementary_second_axis():
     assert set(selector.selected_features_) == {"first", "second"}
 
 
+def test_continuous_target_preserves_complementary_second_axis():
+    rng = np.random.default_rng(311)
+    n = 3000
+    first = rng.normal(size=n)
+    second = 0.12 * first + np.sqrt(1.0 - 0.12**2) * rng.normal(size=n)
+    X = pd.DataFrame({"first": first, "second": second})
+    y = first + second + rng.normal(scale=0.25, size=n)
+
+    selector = VarClusACE(
+        numeric_binning="quantile",
+        optimization="fast",
+        n_jobs=1,
+        random_state=311,
+    )
+    selector.fit(X, y)
+
+    assert len(selector.cluster_model_.clusters) == 1
+    assert selector.representatives_per_cluster_[0] == 2
+    assert set(selector.selected_features_) == {"first", "second"}
+
+
+def test_multiclass_target_preserves_complementary_second_axis():
+    rng = np.random.default_rng(312)
+    n = 3000
+    first = rng.normal(size=n)
+    second = 0.12 * first + np.sqrt(1.0 - 0.12**2) * rng.normal(size=n)
+    X = pd.DataFrame({"first": first, "second": second})
+    score = first + second + rng.normal(scale=0.20, size=n)
+    y = np.digitize(score, [-0.55, 0.55]).astype(np.int8)
+
+    selector = VarClusACE(
+        optimization="fast",
+        n_jobs=1,
+        random_state=312,
+    )
+    selector.fit(X, y)
+
+    assert len(selector.cluster_model_.clusters) == 1
+    assert selector.representatives_per_cluster_[0] == 2
+    assert set(selector.selected_features_) == {"first", "second"}
+
+
 def test_degenerate_target_uses_target_free_defaults_and_zero_predictive_weight():
     rng = np.random.default_rng(41)
     X = pd.DataFrame(
