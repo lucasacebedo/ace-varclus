@@ -267,6 +267,7 @@ def fit_binary_optimal_woe(
     min_nonevents=5,
     mode="woe",
     output_rows=None,
+    _allow_null_model=False,
 ):
     """Fit leakage-resistant supervised cuts and WOE/target maps.
 
@@ -279,11 +280,15 @@ def fit_binary_optimal_woe(
     fold_ids = np.asarray(fold_ids, dtype=np.int32)
     n_rows = max(len(y), 1)
     n_folds = int(fold_ids.max() + 1)
-    # Include the one-bin null model so cross-fitting cannot fail
-    # merely because one training fold has insufficient support for a split.
-    candidate_bin_counts = sorted(
-        {1, *(max(2, int(v)) for v in candidate_bin_counts)}
-    )
+    # Search informative partitions first. The one-bin model is only used
+    # after a relaxed k>=2 search also fails; otherwise a stable null model can
+    # suppress deterministic signals whose pure edge bins violate guardrails.
+    if _allow_null_model:
+        candidate_bin_counts = [1]
+    else:
+        candidate_bin_counts = sorted(
+            {int(v) for v in candidate_bin_counts if int(v) >= 2}
+        )
     min_bin_fraction = float(min_bin_fraction)
     min_events = int(min_events)
     min_nonevents = int(min_nonevents)
@@ -430,7 +435,10 @@ def fit_binary_optimal_woe(
                 best = candidate_score
 
     if best is None:
-        if min_bin_fraction > 0.0 or min_events > 0 or min_nonevents > 0:
+        if (
+            not _allow_null_model
+            and (min_bin_fraction > 0.0 or min_events > 0 or min_nonevents > 0)
+        ):
             relaxed = fit_binary_optimal_woe(
                 values,
                 y,
@@ -446,10 +454,31 @@ def fit_binary_optimal_woe(
                 min_nonevents=0,
                 mode=mode,
                 output_rows=output_rows,
+                _allow_null_model=False,
             )
             relaxed["guardrails_relaxed"] = True
             return relaxed
-        raise RuntimeError("Optimal binning could not build a complete OOF candidate.")
+        if not _allow_null_model:
+            null_model = fit_binary_optimal_woe(
+                values,
+                y,
+                fold_ids,
+                [1],
+                alphas,
+                woe_clip,
+                bin_penalty,
+                prebin_count,
+                has_missing,
+                min_bin_fraction=0.0,
+                min_events=0,
+                min_nonevents=0,
+                mode=mode,
+                output_rows=output_rows,
+                _allow_null_model=True,
+            )
+            null_model["guardrails_relaxed"] = True
+            return null_model
+        raise RuntimeError("Optimal binning could not build even the one-bin OOF fallback.")
 
     chosen_bins = int(best["finite_bins"])
     chosen_alpha = float(best["alpha"])

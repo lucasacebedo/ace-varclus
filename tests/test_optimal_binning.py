@@ -3,7 +3,10 @@ import pandas as pd
 from sklearn.metrics import roc_auc_score
 
 from varclus_ace import MixedDataEncoder, VarClusACE
-from varclus_ace._optimal_binning import fit_binary_optimal_woe
+from varclus_ace._optimal_binning import (
+    _fit_binary_optimal_woe_python,
+    fit_binary_optimal_woe,
+)
 from varclus_ace._backend import native_available
 
 
@@ -221,6 +224,34 @@ def test_separable_signal_relaxes_guardrails_before_using_null_model():
     assert bool(result["guardrails_relaxed"])
     assert auc >= 0.99
     assert result["quality"] >= 0.90
+
+
+def test_python_fallback_relaxes_before_null_model():
+    n = 2500
+    values = np.linspace(-3.0, 3.0, n, dtype=np.float64)
+    y = (values > 1.2).astype(np.int8)
+    fold_ids = np.arange(n, dtype=np.int32) % 5
+
+    result = _fit_binary_optimal_woe_python(
+        values,
+        y,
+        fold_ids,
+        [2, 3, 4, 6, 8, 12],
+        [0.5, 2.0],
+        8.0,
+        0.0002,
+        64,
+        False,
+        min_bin_fraction=0.01,
+        min_events=5,
+        min_nonevents=5,
+    )
+
+    auc = roc_auc_score(y, result["oof"])
+    auc = max(float(auc), 1.0 - float(auc))
+    assert result["n_bins"] >= 2
+    assert bool(result["guardrails_relaxed"])
+    assert auc >= 0.99
 
 
 def test_optimal_binning_uses_one_bin_null_model_when_a_fold_cannot_split():
