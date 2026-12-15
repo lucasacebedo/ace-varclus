@@ -1,8 +1,9 @@
 //! Fully native leakage-resistant binary optimal binning.
 //!
 //! Design goals:
-//! - sort each feature only once;
+//! - bound quantile sorting to a deterministic target-free sample;
 //! - derive training-only quantile prebins for every CV fold from that order;
+//! - scan full rows once for all fold prebin statistics, then operate on tiny states;
 //! - keep all sufficient-statistic aggregation, adjacent merging, WOE, IV,
 //!   monotonic trend evaluation and OOF model selection in Rust;
 //! - optimize *actual* IV loss, not WOE mislabeled as IV;
@@ -168,84 +169,88 @@ fn quantile_edges(sorted: &[f64], bins: usize) -> Vec<f64> {
     edges
 }
 
-fn training_rank_global_position(
-    total_positions: usize,
-    heldout_positions: &[usize],
-    rank: usize,
-) -> usize {
-    let mut low = 0usize;
-    let mut high = total_positions;
-    while low < high {
-        let mid = low + (high - low) / 2;
-        let heldout_through_mid = heldout_positions.partition_point(|&pos| pos <= mid);
-        let training_through_mid = mid + 1 - heldout_through_mid;
-        if training_through_mid > rank {
-            high = mid;
-        } else {
-            low = mid + 1;
-        }
+const MAX_QUANTILE_SAMPLE: usize = 65_536;
+
+fn gcd(mut left: usize, mut right: usize) -> usize {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
     }
-    low.min(total_positions.saturating_sub(1))
+    left
 }
 
-fn quantile_edges_excluding_fold(
-    values: &[f64],
-    sorted_finite_indices: &[usize],
-    heldout_positions: &[usize],
-    bins: usize,
-) -> Vec<f64> {
-    let train_len = sorted_finite_indices.len().saturating_sub(heldout_positions.len());
-    if train_len <= 1 || bins <= 1 {
-        return Vec::new();
+fn deterministic_finite_sample(values: &[f64], limit: usize) -> Vec<usize> {
+    if values.len() <= limit {
+        return values
+            .iter()
+            .enumerate()
+            .filter_map(|(index, value)| value.is_finite().then_some(index))
+            .collect();
     }
 
-    let first_pos = training_rank_global_position(
-        sorted_finite_indices.len(),
-        heldout_positions,
-        0,
-    );
-    let last_pos = training_rank_global_position(
-        sorted_finite_indices.len(),
-        heldout_positions,
-        train_len - 1,
-    );
-    let first = values[sorted_finite_indices[first_pos]];
-    let last = values[sorted_finite_indices[last_pos]];
-    if first == last {
-        return Vec::new();
-    }
-
-    let mut edges = Vec::with_capacity(bins.saturating_sub(1));
-    for k in 1..bins {
-        let q = k as f64 / bins as f64;
-        let position = (train_len - 1) as f64 * q;
-        let lo_rank = position.floor() as usize;
-        let hi_rank = position.ceil() as usize;
-        let gamma = position - lo_rank as f64;
-        let lo_pos = training_rank_global_position(
-            sorted_finite_indices.len(),
-            heldout_positions,
-            lo_rank,
-        );
-        let hi_pos = training_rank_global_position(
-            sorted_finite_indices.len(),
-            heldout_positions,
-            hi_rank,
-        );
-        let left = values[sorted_finite_indices[lo_pos]];
-        let right = values[sorted_finite_indices[hi_pos]];
-        let edge = if gamma >= 0.5 {
-            right - (right - left) * (1.0 - gamma)
-        } else {
-            left + (right - left) * gamma
-        };
-        if edge.is_finite() {
-            edges.push(edge);
+    let n = values.len();
+    let mut step = 0x9E3779B97F4A7C15usize % n;
+    step |= 1;
+    while gcd(step, n) != 1 {
+        step = (step + 2) % n;
+        if step == 0 {
+            step = 1;
         }
     }
-    edges.sort_by(f64::total_cmp);
-    edges.dedup_by(|left, right| *left == *right);
-    edges
+
+    let mut index = (n / 2).wrapping_add(0x9E37usize) % n;
+    let mut sample = Vec::with_capacity(limit);
+    for _ in 0..n {
+        if values[index].is_finite() {
+            sample.push(index);
+            if sample.len() == limit {
+                break;
+            }
+        }
+        index = (index + step) % n;
+    }
+    sample
+}
+
+fn count_unique_sorted(values: &[f64]) -> usize {
+    if values.is_empty() {
+        0
+    } else {
+        1 + values.windows(2).filter(|pair| pair[0] != pair[1]).count()
+    }
+}
+
+fn sampled_quantile_edges(
+    values: &[f64],
+    fold_ids: &[i32],
+    n_folds: usize,
+    prebin_count: usize,
+) -> (Vec<Vec<f64>>, Vec<f64>, usize, usize) {
+    let sample_indices = deterministic_finite_sample(values, MAX_QUANTILE_SAMPLE);
+    let mut all_values = sample_indices
+        .iter()
+        .map(|&index| values[index])
+        .collect::<Vec<_>>();
+    all_values.sort_by(f64::total_cmp);
+    let sample_unique = count_unique_sorted(&all_values);
+    let final_edges = quantile_edges(&all_values, prebin_count.max(2));
+
+    let fold_edges = (0..n_folds)
+        .into_par_iter()
+        .map(|fold| {
+            let mut training = sample_indices
+                .iter()
+                .filter_map(|&index| {
+                    (fold_ids[index] != fold as i32).then_some(values[index])
+                })
+                .collect::<Vec<_>>();
+            training.sort_by(f64::total_cmp);
+            quantile_edges(&training, prebin_count.max(2))
+        })
+        .collect();
+
+    (fold_edges, final_edges, sample_indices.len(), sample_unique)
 }
 
 #[inline]
@@ -489,72 +494,154 @@ fn collapse_stats(
     (event, total)
 }
 
-fn aggregate_fold(
+#[derive(Clone)]
+struct PrebinAccumulator {
+    train_event: Vec<f64>,
+    train_total: Vec<f64>,
+    valid_event: Vec<f64>,
+    valid_total: Vec<f64>,
+    full_event: Vec<f64>,
+    full_total: Vec<f64>,
+}
+
+impl PrebinAccumulator {
+    fn new(fold_cells: usize, full_bins: usize) -> Self {
+        Self {
+            train_event: vec![0.0; fold_cells],
+            train_total: vec![0.0; fold_cells],
+            valid_event: vec![0.0; fold_cells],
+            valid_total: vec![0.0; fold_cells],
+            full_event: vec![0.0; full_bins],
+            full_total: vec![0.0; full_bins],
+        }
+    }
+
+    fn merge(mut self, other: Self) -> Self {
+        for (left, right) in self.train_event.iter_mut().zip(other.train_event) {
+            *left += right;
+        }
+        for (left, right) in self.train_total.iter_mut().zip(other.train_total) {
+            *left += right;
+        }
+        for (left, right) in self.valid_event.iter_mut().zip(other.valid_event) {
+            *left += right;
+        }
+        for (left, right) in self.valid_total.iter_mut().zip(other.valid_total) {
+            *left += right;
+        }
+        for (left, right) in self.full_event.iter_mut().zip(other.full_event) {
+            *left += right;
+        }
+        for (left, right) in self.full_total.iter_mut().zip(other.full_total) {
+            *left += right;
+        }
+        self
+    }
+}
+
+fn aggregate_all_prebins(
     values: &[f64],
     y: &[i8],
     fold_ids: &[i32],
-    fold: i32,
-    edges: &[f64],
+    fold_edges: &[Vec<f64>],
+    final_edges: &[f64],
     has_missing: bool,
-) -> Stats {
-    let finite_bins = edges.len() + 1;
-    let n_bins = finite_bins + usize::from(has_missing);
-    let mut train_event = vec![0.0; n_bins];
-    let mut train_total = vec![0.0; n_bins];
-    let mut valid_event = vec![0.0; n_bins];
-    let mut valid_total = vec![0.0; n_bins];
-    let missing_bin = finite_bins;
-
-    for index in 0..values.len() {
-        let value = values[index];
-        let code = if value.is_finite() {
-            bin_right(edges, value)
-        } else if has_missing {
-            missing_bin
-        } else {
-            continue;
-        };
-        if fold_ids[index] == fold {
-            valid_total[code] += 1.0;
-            valid_event[code] += f64::from(y[index]);
-        } else {
-            train_total[code] += 1.0;
-            train_event[code] += f64::from(y[index]);
-        }
+) -> (Vec<Stats>, Vec<f64>, Vec<f64>) {
+    let fold_bins = fold_edges
+        .iter()
+        .map(|edges| edges.len() + 1 + usize::from(has_missing))
+        .collect::<Vec<_>>();
+    let mut offsets = Vec::with_capacity(fold_bins.len() + 1);
+    offsets.push(0usize);
+    for bins in &fold_bins {
+        offsets.push(offsets.last().copied().unwrap_or(0) + bins);
     }
-    (train_event, train_total, valid_event, valid_total)
+    let fold_cells = *offsets.last().unwrap_or(&0);
+    let full_bins = final_edges.len() + 1 + usize::from(has_missing);
+    const CHUNK_ROWS: usize = 16_384;
+
+    let accumulated = values
+        .par_chunks(CHUNK_ROWS)
+        .enumerate()
+        .fold(
+            || PrebinAccumulator::new(fold_cells, full_bins),
+            |mut local, (chunk_index, chunk)| {
+                let start = chunk_index * CHUNK_ROWS;
+                for (offset, &value) in chunk.iter().enumerate() {
+                    let row = start + offset;
+                    let event = f64::from(y[row]);
+                    let row_fold = fold_ids[row] as usize;
+
+                    for (fold, edges) in fold_edges.iter().enumerate() {
+                        let finite_bins = edges.len() + 1;
+                        let code = if value.is_finite() {
+                            bin_right(edges, value)
+                        } else if has_missing {
+                            finite_bins
+                        } else {
+                            continue;
+                        };
+                        let index = offsets[fold] + code;
+                        if row_fold == fold {
+                            local.valid_total[index] += 1.0;
+                            local.valid_event[index] += event;
+                        } else {
+                            local.train_total[index] += 1.0;
+                            local.train_event[index] += event;
+                        }
+                    }
+
+                    let final_finite_bins = final_edges.len() + 1;
+                    let final_code = if value.is_finite() {
+                        bin_right(final_edges, value)
+                    } else if has_missing {
+                        final_finite_bins
+                    } else {
+                        continue;
+                    };
+                    local.full_total[final_code] += 1.0;
+                    local.full_event[final_code] += event;
+                }
+                local
+            },
+        )
+        .reduce(
+            || PrebinAccumulator::new(fold_cells, full_bins),
+            PrebinAccumulator::merge,
+        );
+
+    let mut folds = Vec::with_capacity(fold_edges.len());
+    for fold in 0..fold_edges.len() {
+        let start = offsets[fold];
+        let end = offsets[fold + 1];
+        folds.push((
+            accumulated.train_event[start..end].to_vec(),
+            accumulated.train_total[start..end].to_vec(),
+            accumulated.valid_event[start..end].to_vec(),
+            accumulated.valid_total[start..end].to_vec(),
+        ));
+    }
+    (folds, accumulated.full_event, accumulated.full_total)
 }
 
 fn fold_build(
-    values: &[f64],
-    y: &[i8],
-    fold_ids: &[i32],
-    sorted_finite_indices: &[usize],
-    heldout_positions: &[usize],
-    fold: i32,
-    prebin_count: usize,
+    base_edges: &[f64],
+    base_stats: Stats,
     candidate_bins: &[usize],
     has_missing: bool,
     min_bin_fraction: f64,
     min_events: usize,
     min_nonevents: usize,
 ) -> FoldBuild {
-    let base_edges = quantile_edges_excluding_fold(
-        values,
-        sorted_finite_indices,
-        heldout_positions,
-        prebin_count.max(2),
-    );
     let prebins = base_edges.len() + 1;
-    let (base_event, base_total, base_valid_event, base_valid_total) =
-        aggregate_fold(values, y, fold_ids, fold, &base_edges, has_missing);
+    let (base_event, base_total, base_valid_event, base_valid_total) = base_stats;
     let finite_event = &base_event[..prebins];
     let finite_total = &base_total[..prebins];
 
-    let train_rows = fold_ids.iter().filter(|&&id| id != fold).count() as f64;
+    let train_rows = base_total.iter().sum::<f64>();
     let minimum_count = (min_bin_fraction * train_rows).max(1.0);
     let partitions = candidate_partitions(
-        &base_edges,
+        base_edges,
         finite_event,
         finite_total,
         candidate_bins,
@@ -800,40 +887,43 @@ fn fit_impl(
         return Err("candidate_bin_counts must contain at least one value >= 2".to_string());
     }
 
-    let mut sorted_finite_indices: Vec<usize> = values
-        .iter()
-        .enumerate()
-        .filter_map(|(index, value)| value.is_finite().then_some(index))
-        .collect();
-    sorted_finite_indices.par_sort_unstable_by(|&left, &right| {
-        values[left].total_cmp(&values[right])
-    });
-    let n_missing = values.len().saturating_sub(sorted_finite_indices.len());
-    let n_unique = if sorted_finite_indices.is_empty() {
-        0
+    let (fold_edges, final_base_edges, sample_rows, sample_unique) =
+        sampled_quantile_edges(values, fold_ids, n_folds, prebin_count);
+    let (fold_base_stats, full_base_event, full_base_total) = aggregate_all_prebins(
+        values,
+        y,
+        fold_ids,
+        &fold_edges,
+        &final_base_edges,
+        has_missing,
+    );
+    let final_prebins = final_base_edges.len() + 1;
+    let n_missing = if has_missing {
+        full_base_total
+            .get(final_prebins)
+            .copied()
+            .unwrap_or(0.0) as usize
     } else {
-        1 + sorted_finite_indices
-            .windows(2)
-            .filter(|pair| values[pair[0]] != values[pair[1]])
-            .count()
+        0
+    };
+    let finite_rows = values.len().saturating_sub(n_missing);
+    let n_unique = if sample_unique == 0 {
+        0
+    } else if sample_unique == 1 {
+        1
+    } else if sample_rows > 0 && sample_unique * 100 >= sample_rows * 95 {
+        finite_rows
+    } else {
+        sample_unique.min(finite_rows)
     };
 
-    let mut heldout_positions: Vec<Vec<usize>> = vec![Vec::new(); n_folds];
-    for (position, &row) in sorted_finite_indices.iter().enumerate() {
-        heldout_positions[fold_ids[row] as usize].push(position);
-    }
-
-    let folds: Vec<FoldBuild> = (0..n_folds)
-        .into_par_iter()
-        .map(|fold| {
+    let folds: Vec<FoldBuild> = fold_edges
+        .par_iter()
+        .zip(fold_base_stats.into_par_iter())
+        .map(|(edges, stats)| {
             fold_build(
-                values,
-                y,
-                fold_ids,
-                &sorted_finite_indices,
-                &heldout_positions[fold],
-                fold as i32,
-                prebin_count,
+                edges,
+                stats,
                 &candidates,
                 has_missing,
                 min_bin_fraction,
@@ -924,7 +1014,7 @@ fn fit_impl(
     }
 
     let mut oof = vec![0.0; values.len()];
-    for row in 0..values.len() {
+    oof.par_iter_mut().enumerate().for_each(|(row, output)| {
         let fold = fold_ids[row] as usize;
         let (edges, map, finite_bins) = &fold_states[fold];
         let code = if values[row].is_finite() {
@@ -932,25 +1022,17 @@ fn fit_impl(
         } else if has_missing {
             *finite_bins
         } else {
-            continue;
+            return;
         };
-        oof[row] = map[code];
-    }
+        *output = map[code];
+    });
 
-    let final_sorted: Vec<f64> = sorted_finite_indices
-        .iter()
-        .map(|&index| values[index])
-        .collect();
-    let base_edges = quantile_edges(&final_sorted, prebin_count.max(2));
-    let final_prebins = base_edges.len() + 1;
-    let all_fold = vec![1_i32; values.len()];
-    let (base_event, base_total, _, _) =
-        aggregate_fold(values, y, &all_fold, 0, &base_edges, has_missing);
+    let base_edges = final_base_edges;
     let full_minimum_count = (min_bin_fraction * values.len() as f64).max(1.0);
     let partitions = candidate_partitions(
         &base_edges,
-        &base_event[..final_prebins],
-        &base_total[..final_prebins],
+        &full_base_event[..final_prebins],
+        &full_base_total[..final_prebins],
         &[best.finite_bins.min(final_prebins)],
         full_minimum_count,
         min_events,
@@ -962,8 +1044,8 @@ fn fit_impl(
         .or_else(|| {
             candidate_partitions(
                 &base_edges,
-                &base_event[..final_prebins],
-                &base_total[..final_prebins],
+                &full_base_event[..final_prebins],
+                &full_base_total[..final_prebins],
                 &[best.finite_bins.min(final_prebins)],
                 full_minimum_count,
                 min_events,
@@ -976,19 +1058,12 @@ fn fit_impl(
 
     let finite_bins = partition.finite_bins;
     let n_bins = finite_bins + usize::from(has_missing);
-    let mut full_event = vec![0.0; n_bins];
-    let mut full_total = vec![0.0; n_bins];
-    for row in 0..values.len() {
-        let code = if values[row].is_finite() {
-            bin_right(&partition.edges, values[row])
-        } else if has_missing {
-            finite_bins
-        } else {
-            continue;
-        };
-        full_total[code] += 1.0;
-        full_event[code] += f64::from(y[row]);
-    }
+    let (full_event, full_total) = collapse_stats(
+        &full_base_event,
+        &full_base_total,
+        &partition.groups,
+        has_missing,
+    );
     let full_nonevent: Vec<f64> = full_total
         .iter()
         .zip(&full_event)
