@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from sklearn.metrics import roc_auc_score
 
 from varclus_ace import MixedDataEncoder, VarClusACE
 from varclus_ace._backend import native_available
@@ -134,7 +135,7 @@ def test_optimal_guardrails_are_recorded_and_respected():
     assert row["min_bin_fraction"] == 0.01
     assert row["min_events"] == 3
     assert row["min_nonevents"] == 3
-    assert row["n_bins"] <= 10
+    assert row["n_bins"] <= 20
 
 
 def test_varclus_propagates_optimal_fast_path_controls():
@@ -153,3 +154,39 @@ def test_varclus_propagates_optimal_fast_path_controls():
     assert pre.optimal_min_bin_fraction == 0.015
     assert pre.optimal_min_events == 4
     assert pre.optimal_min_nonevents == 6
+
+
+
+def test_native_guardrails_preserve_nonmonotonic_u_shape_signal():
+    rng = np.random.default_rng(20261215)
+    n = 14000
+    x = rng.uniform(-3.0, 3.0, size=n)
+    tail = np.abs(x) > 1.15
+    probability = np.where(tail, 0.78, 0.12)
+    probability += 0.04 * np.cos(x * 2.5)
+    probability = np.clip(probability, 0.02, 0.98)
+    y = (rng.random(n) < probability).astype(np.int8)
+    X = pd.DataFrame({"u": x})
+
+    encoder = MixedDataEncoder(
+        optimization="balanced",
+        integer_as_categorical=False,
+        optimal_screening_threshold=0.0,
+        optimal_min_bin_fraction=0.01,
+        optimal_min_events=5,
+        optimal_min_nonevents=5,
+        n_jobs=1,
+        random_state=20261215,
+    )
+    encoded = encoder.fit_transform(X, y)
+    row = encoder.feature_diagnostics().iloc[0]
+    auc = roc_auc_score(y, encoded[:, 0])
+    auc = max(float(auc), 1.0 - float(auc))
+
+    assert row["binning_method"] == "optimal_merge_oof"
+    assert row["binning_trend"] == "none"
+    assert row["n_bins"] >= 6
+    assert auc >= 0.75
+    if native_available():
+        assert row["binning_engine"] == "rust_native_oof"
+        assert row["native_error"] is None

@@ -14,11 +14,13 @@ on:
     branches: [main]
     paths:
       - "benchmarks/benchmark_fastbinning.py"
+      - "rust/src/optimal.rs"
+      - "src/varclus_ace/_preprocessing_common.py"
+      - "src/varclus_ace/preprocessing.py"
       - ".github/workflows/benchmark-fastbinning.yml"
 
 jobs:
   compare:
-    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -60,7 +62,7 @@ jobs:
           fc = r["fastbinning_cross_fitted"]
           a = r["ace_cross_fitted"]
           c = r["comparison"]
-          print("## ACE 0.5.0a2 vs fastbinning 0.0.4 — 1M rows")
+          print(f"## ACE {r[\'environment\'][\'ace_version\']} vs fastbinning 0.0.4 — 1M rows")
           print()
           print("| Metric | fastbinning direct | fastbinning 5-fold OOF | ACE 5-fold OOF |")
           print("|---|---:|---:|---:|")
