@@ -14,7 +14,6 @@ on:
 
 jobs:
   test:
-    if: ${{ false }}
     permissions:
       contents: read
       pull-requests: write
@@ -110,7 +109,6 @@ jobs:
         run: python -m compileall -q src tests examples
 
   rust:
-    if: ${{ false }}
     permissions:
       contents: read
       pull-requests: write
@@ -167,7 +165,6 @@ jobs:
 
 
   rust-msrv:
-    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -177,7 +174,6 @@ jobs:
       - run: cargo check --manifest-path rust/Cargo.toml --all-targets
 
   wheel-smoke:
-    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -193,4 +189,4 @@ jobs:
           args: --release --out dist -i python3.15
           manylinux: auto
       - run: python -m pip install --force-reinstall dist/*.whl
-      - run: python -c "import varclus_ace; assert varclus_ace.__version__ == '0.5.0a3'"
+      - run: python -c "import varclus_ace; assert varclus_ace.__version__ == '0.5.0a4'"

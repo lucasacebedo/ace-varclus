@@ -428,6 +428,7 @@ class _FitMixin:
                         "binning_engine": str(
                             result.get("engine", "python_reference")
                         ),
+                        "native_error": result.get("native_error"),
                     },
                 )
                 oof = np.asarray(result["oof"], dtype=np.float64)

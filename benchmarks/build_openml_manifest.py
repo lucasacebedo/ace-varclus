@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import openml
+import pandas as pd
 from openml.tasks import TaskType
 
 SUITES = (
@@ -21,6 +22,13 @@ def collect_tasks(limit: int) -> list[dict]:
         task_type=TaskType.SUPERVISED_CLASSIFICATION,
         size=10_000,
     )
+    if not isinstance(listing, pd.DataFrame):
+        # OpenML 0.14 and some transitional installations still return
+        # {task_id: metadata}. Normalize without depending on deprecated flags.
+        listing = pd.DataFrame.from_dict(listing, orient="index")
+        if "tid" not in listing.columns and "task_id" not in listing.columns:
+            listing["tid"] = listing.index
+        listing = listing.reset_index(drop=True)
     if "status" in listing.columns:
         active = listing["status"].astype(str).str.lower().eq("active")
         if active.any():

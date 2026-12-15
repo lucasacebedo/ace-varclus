@@ -362,11 +362,75 @@ fn partition_edges(base_edges: &[f64], groups: &[Group]) -> Vec<f64> {
         .collect()
 }
 
+#[inline]
+fn group_is_stable(
+    group: &Group,
+    minimum_count: f64,
+    min_events: usize,
+    min_nonevents: usize,
+) -> bool {
+    group.total >= minimum_count
+        && group.event >= min_events as f64
+        && group.nonevent() >= min_nonevents as f64
+}
+
+fn stabilize_groups(
+    mut groups: Vec<Group>,
+    minimum_count: f64,
+    min_events: usize,
+    min_nonevents: usize,
+    total_event: f64,
+    total_nonevent: f64,
+) -> Vec<Group> {
+    while groups.len() > 1 {
+        let Some(index) = groups.iter().position(|group| {
+            !group_is_stable(group, minimum_count, min_events, min_nonevents)
+        }) else {
+            break;
+        };
+
+        let merge_left = if index > 0 {
+            Some(iv_loss(
+                &groups[index - 1],
+                &groups[index],
+                total_event,
+                total_nonevent,
+            ))
+        } else {
+            None
+        };
+        let merge_right = if index + 1 < groups.len() {
+            Some(iv_loss(
+                &groups[index],
+                &groups[index + 1],
+                total_event,
+                total_nonevent,
+            ))
+        } else {
+            None
+        };
+
+        let merge_at = match (merge_left, merge_right) {
+            (Some(left), Some(right)) if left <= right => index - 1,
+            (Some(_), Some(_)) => index,
+            (Some(_), None) => index - 1,
+            (None, Some(_)) => index,
+            (None, None) => break,
+        };
+        let merged = merge_groups(&groups[merge_at], &groups[merge_at + 1]);
+        groups.splice(merge_at..=merge_at + 1, [merged]);
+    }
+    groups
+}
+
 fn candidate_partitions(
     base_edges: &[f64],
     event: &[f64],
     total: &[f64],
     candidate_bins: &[usize],
+    minimum_count: f64,
+    min_events: usize,
+    min_nonevents: usize,
 ) -> Vec<Partition> {
     let total_event: f64 = event.iter().sum();
     let total_count: f64 = total.iter().sum();
@@ -376,9 +440,17 @@ fn candidate_partitions(
 
     for trend in [Trend::None, Trend::Increasing, Trend::Decreasing] {
         let monotonic = pava(base.clone(), trend);
+        let stable = stabilize_groups(
+            monotonic,
+            minimum_count,
+            min_events,
+            min_nonevents,
+            total_event,
+            total_nonevent,
+        );
         for &requested in candidate_bins {
             if let Some(groups) = reduce_groups(
-                monotonic.clone(),
+                stable.clone(),
                 requested,
                 total_event,
                 total_nonevent,
@@ -479,14 +551,17 @@ fn fold_build(
     let finite_event = &base_event[..prebins];
     let finite_total = &base_total[..prebins];
 
+    let train_rows = fold_ids.iter().filter(|&&id| id != fold).count() as f64;
+    let minimum_count = (min_bin_fraction * train_rows).max(1.0);
     let partitions = candidate_partitions(
         &base_edges,
         finite_event,
         finite_total,
         candidate_bins,
+        minimum_count,
+        min_events,
+        min_nonevents,
     );
-    let train_rows = fold_ids.iter().filter(|&&id| id != fold).count() as f64;
-    let minimum_count = (min_bin_fraction * train_rows).max(1.0);
     let mut candidates = Vec::new();
 
     for partition in partitions {
@@ -503,17 +578,14 @@ fn fold_build(
             has_missing,
         );
         let finite_bins = partition.finite_bins;
-        let stable = (0..finite_bins).all(|bin| {
+        debug_assert!((0..finite_bins).all(|bin| {
             let total = train_total[bin];
             let event = train_event[bin];
             let nonevent = total - event;
             total >= minimum_count
                 && event >= min_events as f64
                 && nonevent >= min_nonevents as f64
-        });
-        if !stable {
-            continue;
-        }
+        }));
         let train_nonevent: Vec<f64> = train_total
             .iter()
             .zip(&train_event)
@@ -874,11 +946,15 @@ fn fit_impl(
     let all_fold = vec![1_i32; values.len()];
     let (base_event, base_total, _, _) =
         aggregate_fold(values, y, &all_fold, 0, &base_edges, has_missing);
+    let full_minimum_count = (min_bin_fraction * values.len() as f64).max(1.0);
     let partitions = candidate_partitions(
         &base_edges,
         &base_event[..final_prebins],
         &base_total[..final_prebins],
         &[best.finite_bins.min(final_prebins)],
+        full_minimum_count,
+        min_events,
+        min_nonevents,
     );
     let partition = partitions
         .into_iter()
@@ -889,6 +965,9 @@ fn fit_impl(
                 &base_event[..final_prebins],
                 &base_total[..final_prebins],
                 &[best.finite_bins.min(final_prebins)],
+                full_minimum_count,
+                min_events,
+                min_nonevents,
             )
             .into_iter()
             .find(|part| part.trend == Trend::None)

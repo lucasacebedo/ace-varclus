@@ -585,6 +585,7 @@ def fit_binary_optimal_woe(
     output_rows=None,
 ):
     """Run binary OOF optimal binning in Rust, with the Python reference fallback."""
+    native_error = None
     if native_optimal_available():
         try:
             values_array = np.ascontiguousarray(values, dtype=np.float64)
@@ -624,10 +625,12 @@ def fit_binary_optimal_woe(
                 result["unknown_encoding"], dtype=np.float64
             )
             result["oof"] = np.asarray(result["oof"], dtype=np.float64)
+            result["native_error"] = None
             return result
-        except Exception:
-            # Native acceleration is never allowed to make preprocessing fail.
-            pass
+        except Exception as error:
+            # Native acceleration is never allowed to make preprocessing fail,
+            # but a fallback must remain observable in diagnostics.
+            native_error = f"{type(error).__name__}: {error}"
 
     result = _fit_binary_optimal_woe_python(
         values,
@@ -646,5 +649,10 @@ def fit_binary_optimal_woe(
         output_rows=output_rows,
     )
     result.setdefault("trend", "none")
-    result.setdefault("engine", "python_reference")
+    result["engine"] = (
+        "python_reference_fallback"
+        if native_error is not None
+        else "python_reference"
+    )
+    result["native_error"] = native_error
     return result

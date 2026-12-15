@@ -206,12 +206,13 @@ class _CommonMixin:
             return [max(2, int(self.max_bins))]
         heuristic = max(4, min(20, int(round(np.log2(max(finite.size, 2))))))
         if self.optimization_ == 'fast':
-            candidates = [2, 3, 4, 6, 8, 10]
+            candidates = [2, 3, 4, 6, 8, 10, 12, 16]
         elif self.optimization_ == 'balanced':
-            candidates = [2, 3, 4, 6, 8, 10]
+            candidates = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20]
         else:
-            candidates = [2, 3, 4, 5, 6, 8, 10]
-        upper = max(2, min(int(self.prebin_count), int(finite.size), 10))
+            candidates = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32]
+        upper = max(2, min(int(self.prebin_count), int(finite.size), 32))
+        candidates.append(min(upper, heuristic))
         return sorted({max(2, min(int(value), upper)) for value in candidates})
     def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
         finite = values[np.isfinite(values)]

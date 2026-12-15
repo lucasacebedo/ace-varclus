@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0a4 - 2026-12-15
+
+- Stabilize undersupported numeric bins by force-merging them with the adjacent bin that causes the smallest true IV loss, instead of discarding the entire non-monotonic candidate path.
+- Expand native optimal-binning search to 16 bins in fast mode, 20 in balanced mode, and 32 in thorough mode; the additional search is performed on tiny prebin sufficient statistics and does not add another row scan.
+- Lower the default optimal-screening threshold from 0.01 to 0.0025 so weak nonlinear signal is not discarded before the native engine can evaluate it.
+- Make native-to-Python fallback observable through diagnostics (`binning_engine` and `native_error`) while preserving non-failing CPU fallback semantics.
+- Restore full CI and OpenML-150 execution after the Rust handoff.
+- Normalize both DataFrame and legacy dict returns from OpenML task listings so the deterministic 150-dataset manifest is version-tolerant.
+
 ## 0.5.0a3 - 2026-12-13
 
 - Moved binary optimal numeric binning to a fully native Rust engine with a single per-feature sort reused across cross-validation folds.

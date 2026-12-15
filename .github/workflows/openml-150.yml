@@ -16,12 +16,12 @@ on:
       - "rust/src/**"
       - "src/varclus_ace/**"
       - "benchmarks/benchmark_openml_150.py"
+      - "benchmarks/build_openml_manifest.py"
       - ".github/workflows/openml-150.yml"
   workflow_dispatch:
 
 jobs:
   build:
-    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -66,7 +66,6 @@ jobs:
           path: openml150_manifest.json
 
   benchmark:
-    if: ${{ false }}
     needs: build
     strategy:
       fail-fast: false
@@ -106,7 +105,6 @@ jobs:
           if-no-files-found: warn
 
   aggregate:
-    if: ${{ false }}
     needs: benchmark
     if: always()
     runs-on: ubuntu-latest

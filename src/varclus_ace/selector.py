@@ -163,7 +163,7 @@ class VarClusACE(TransformerMixin, BaseEstimator):
         numeric_binning: str = "optimal",
         prebin_count: int = 64,
         bin_complexity_penalty: float = 0.0002,
-        optimal_screening_threshold: float = 0.01,
+        optimal_screening_threshold: float = 0.0025,
         optimal_min_bin_fraction: float = 0.01,
         optimal_min_events: int = 5,
         optimal_min_nonevents: int = 5,
