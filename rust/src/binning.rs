@@ -44,6 +44,18 @@ pub fn numeric_bins(values: &[f64], sample: Option<&[f64]>, requested_bins: usiz
     assign_from_sample(values, &finite, requested_bins)
 }
 
+
+pub fn assign_edges(values: &[f64], edges: &[f64], missing_bin: isize) -> Vec<i32> {
+    let mut codes = vec![0; values.len()];
+    let missing = if missing_bin < 0 {
+        -1
+    } else {
+        i32::try_from(missing_bin).unwrap_or(i32::MAX)
+    };
+    paint_codes(values, edges, missing, &mut codes);
+    codes
+}
+
 fn constant_bins(n_values: usize, any_missing: bool) -> NumericBins {
     if any_missing {
         NumericBins {

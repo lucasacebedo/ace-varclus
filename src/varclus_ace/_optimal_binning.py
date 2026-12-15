@@ -6,6 +6,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+try:
+    from . import _native
+except ImportError:
+    _native = None
+
 
 @dataclass(frozen=True)
 class BinningCandidate:
@@ -552,3 +557,102 @@ def fit_binary_optimal_woe(
         "min_nonevents": int(min_nonevents),
         "guardrails_relaxed": False,
     }
+
+
+# Keep the NumPy/Python implementation as a correctness and source-only
+# fallback. Wheels use the fully native engine by default.
+_fit_binary_optimal_woe_python = fit_binary_optimal_woe
+
+
+def native_optimal_available() -> bool:
+    return _native is not None and hasattr(_native, "optimal_binary_woe")
+
+
+def fit_binary_optimal_woe(
+    values,
+    y,
+    fold_ids,
+    candidate_bin_counts,
+    alphas,
+    woe_clip,
+    bin_penalty,
+    prebin_count,
+    has_missing,
+    min_bin_fraction=0.01,
+    min_events=5,
+    min_nonevents=5,
+    mode="woe",
+    output_rows=None,
+):
+    """Run binary OOF optimal binning in Rust, with the Python reference fallback."""
+    native_error = None
+    if native_optimal_available():
+        try:
+            values_array = np.ascontiguousarray(values, dtype=np.float64)
+            y_array = np.ascontiguousarray(y, dtype=np.int8)
+            fold_array = np.ascontiguousarray(fold_ids, dtype=np.int32)
+            rows_array = (
+                None
+                if output_rows is None
+                else np.ascontiguousarray(output_rows, dtype=np.int64)
+            )
+            result = dict(
+                _native.optimal_binary_woe(
+                    values_array,
+                    y_array,
+                    fold_array,
+                    [int(value) for value in candidate_bin_counts],
+                    [float(value) for value in alphas],
+                    float(woe_clip),
+                    float(bin_penalty),
+                    int(prebin_count),
+                    bool(has_missing),
+                    float(min_bin_fraction),
+                    int(min_events),
+                    int(min_nonevents),
+                    mode == "target",
+                    rows_array,
+                )
+            )
+            missing = int(result["missing_bin_index"])
+            result["missing_bin_index"] = None if missing < 0 else missing
+            result["candidate_bins"] = tuple(int(v) for v in result["candidate_bins"])
+            result["edges"] = np.asarray(result["edges"], dtype=np.float64)
+            result["full_encoding"] = np.asarray(
+                result["full_encoding"], dtype=np.float64
+            )
+            result["unknown_encoding"] = np.asarray(
+                result["unknown_encoding"], dtype=np.float64
+            )
+            result["oof"] = np.asarray(result["oof"], dtype=np.float64)
+            result["native_error"] = None
+            return result
+        except Exception as error:
+            # Native acceleration is never allowed to make preprocessing fail,
+            # but a fallback must remain observable in diagnostics.
+            native_error = f"{type(error).__name__}: {error}"
+
+    result = _fit_binary_optimal_woe_python(
+        values,
+        y,
+        fold_ids,
+        candidate_bin_counts,
+        alphas,
+        woe_clip,
+        bin_penalty,
+        prebin_count,
+        has_missing,
+        min_bin_fraction=min_bin_fraction,
+        min_events=min_events,
+        min_nonevents=min_nonevents,
+        mode=mode,
+        output_rows=output_rows,
+    )
+    result.setdefault("trend", "none")
+    result["engine"] = (
+        "python_reference_fallback"
+        if native_error is not None
+        else "python_reference"
+    )
+    result["native_error"] = native_error
+    return result

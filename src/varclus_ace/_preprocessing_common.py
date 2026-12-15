@@ -11,7 +11,7 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.utils.multiclass import type_of_target
 from sklearn.utils.validation import check_is_fitted
 
-from ._native_kernels import _categorical_mapping, assign_mapped_codes
+from ._native_kernels import _categorical_mapping, assign_mapped_codes, assign_numeric_edges
 from ._native_kernels import numeric_codes as _numeric_codes
 from ._preprocessing_types import _MISSING, _RARE, _VALUE_PREFIX, _FeatureState
 
@@ -206,12 +206,13 @@ class _CommonMixin:
             return [max(2, int(self.max_bins))]
         heuristic = max(4, min(20, int(round(np.log2(max(finite.size, 2))))))
         if self.optimization_ == 'fast':
-            candidates = [3, 4, 6]
+            candidates = [2, 3, 4, 6, 8, 10, 12, 16]
         elif self.optimization_ == 'balanced':
-            candidates = [3, 4, 6, 8]
+            candidates = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20]
         else:
-            candidates = [2, 3, 4, 5, 6, 8]
-        upper = max(2, min(int(self.prebin_count), int(finite.size), 8))
+            candidates = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32]
+        upper = max(2, min(int(self.prebin_count), int(finite.size), 32))
+        candidates.append(min(upper, heuristic))
         return sorted({max(2, min(int(value), upper)) for value in candidates})
     def _candidate_bin_counts(self, values: np.ndarray) -> list[int]:
         finite = values[np.isfinite(values)]
@@ -396,13 +397,11 @@ class _CommonMixin:
         if state.kind in {'numerical', 'datetime'}:
             values = self._numeric_values(series, state.kind)
             edges = state.edges if state.edges is not None else np.asarray([], dtype=float)
-            codes = np.searchsorted(edges, values, side='right').astype(np.int32)
-            missing = ~np.isfinite(values)
-            if missing.any():
-                if state.missing_bin_index is None:
-                    codes[missing] = -1
-                else:
-                    codes[missing] = state.missing_bin_index
+            codes = assign_numeric_edges(
+                values,
+                edges,
+                state.missing_bin_index,
+            )
         else:
             mapping = state.category_to_bin or {}
             # New fitted states prefix observed literals to avoid sentinel

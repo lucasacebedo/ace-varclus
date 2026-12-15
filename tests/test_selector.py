@@ -180,6 +180,7 @@ def test_binary_supervised_guardrail_preserves_strong_correlated_predictors():
     selector = VarClusACE(
         optimization="fast",
         quality="fast",
+        predictive_guardrail=True,
         n_jobs=1,
         random_state=2026,
     )
