@@ -10,7 +10,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.utils.validation import validate_data
 
-from ._optimal_binning import fit_binary_optimal_woe
+from ._optimal_binning import fit_binary_optimal_woe, native_optimal_available
 from ._preprocessing_types import _EPS, _MISSING, _FeatureState
 
 
@@ -261,21 +261,30 @@ class _FitMixin:
             values = self._numeric_values(series, kind)
             finite_mask = np.isfinite(values)
             finite = values[finite_mask]
-            profile = self._profile_numeric_input(
-                series,
-                kind,
-                values,
-                finite_mask=finite_mask,
-                finite=finite,
-            )
             use_optimal = (
                 self.numeric_binning == "optimal"
                 and target["target_type"] == "binary"
                 and finite.size > 1
                 and float(np.min(finite)) != float(np.max(finite))
             )
+            native_profile_pending = use_optimal and native_optimal_available()
+            profile = (
+                None
+                if native_profile_pending
+                else self._profile_numeric_input(
+                    series,
+                    kind,
+                    values,
+                    finite_mask=finite_mask,
+                    finite=finite,
+                )
+            )
             screened = None
-            if use_optimal and self.optimal_screening_threshold > 0:
+            if (
+                use_optimal
+                and self.optimal_screening_threshold > 0
+                and not native_optimal_available()
+            ):
                 screening_bins = min(8, max(2, int(round(np.log2(max(finite.size, 2))))))
                 codes, edges, actual_bins, missing_bin_index = self._make_numeric_codes(
                     values,
@@ -326,6 +335,33 @@ class _FitMixin:
                     mode="woe" if self.mode_ == "woe" else "target",
                     output_rows=output_rows if return_oof else None,
                 )
+                if profile is None:
+                    result_unique = result.get("n_unique")
+                    n_unique = (
+                        int(result_unique)
+                        if result_unique is not None
+                        else int(pd.unique(finite).size)
+                    )
+                    n_missing = int(
+                        result.get(
+                            "n_missing",
+                            int((~finite_mask).sum()),
+                        )
+                    )
+                    n_observed = int(len(series) - n_missing)
+                    profile = {
+                        "input_kind": kind,
+                        "input_dtype": str(series.dtype),
+                        "n_unique": n_unique,
+                        "unique_ratio": float(
+                            n_unique / max(n_observed, 1)
+                        ),
+                        "missing_rate": float(
+                            n_missing / max(len(series), 1)
+                        ),
+                        "constant": bool(n_unique <= 1),
+                        "all_missing": bool(n_observed == 0),
+                    }
                 mode = "woe" if self.mode_ == "woe" else "target"
                 state = _FeatureState(
                     name=name,
@@ -352,6 +388,8 @@ class _FitMixin:
                             result["baseline_loss"]
                         ),
                         "oof_predictive_gain": float(result["quality"]),
+                        "oof_auc": float(result.get("oof_auc", np.nan)),
+                        "oof_gini": float(result.get("oof_gini", np.nan)),
                         "information_value": float(
                             result["information_value"]
                         ),
@@ -379,6 +417,13 @@ class _FitMixin:
                         "min_bin_fraction": float(result["min_bin_fraction"]),
                         "min_events": int(result["min_events"]),
                         "min_nonevents": int(result["min_nonevents"]),
+                        "guardrails_relaxed": bool(
+                            result.get("guardrails_relaxed", False)
+                        ),
+                        "binning_trend": str(result.get("trend", "none")),
+                        "binning_engine": str(
+                            result.get("engine", "python_reference")
+                        ),
                     },
                 )
                 oof = np.asarray(result["oof"], dtype=np.float64)

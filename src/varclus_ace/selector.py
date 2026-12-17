@@ -15,6 +15,11 @@ from ._backend import native_available
 from .clustering import ClusterModel, cluster_variables
 from .preprocessing import MixedDataEncoder
 
+try:
+    from . import _native
+except ImportError:
+    _native = None
+
 _EPS = np.finfo(np.float64).eps
 
 
@@ -69,6 +74,23 @@ class _CollapseProjector:
                 for group_id in range(n_groups)
             ]
             return cls(columns), raw_values
+
+        if (
+            _native is not None
+            and hasattr(_native, "fit_collapse_projector")
+        ):
+            try:
+                native_projector, projected = _native.fit_collapse_projector(
+                    np.ascontiguousarray(raw_values, dtype=np.float64),
+                    np.ascontiguousarray(groups, dtype=np.int64),
+                    int(n_groups),
+                )
+                return native_projector, np.asarray(
+                    projected,
+                    dtype=np.float64,
+                )
+            except Exception:
+                pass
 
         values = np.asarray(raw_values, dtype=np.float64)
         for group_id in range(n_groups):
@@ -947,6 +969,26 @@ class VarClusACE(TransformerMixin, BaseEstimator):
             indices = np.arange(n_rows)
 
         feature_indices = table["feature_index"].to_numpy(dtype=int)
+        if (
+            _native is not None
+            and hasattr(_native, "prepare_incremental_residual")
+        ):
+            try:
+                return _native.prepare_incremental_residual(
+                    np.ascontiguousarray(
+                        representative_matrix,
+                        dtype=np.float64,
+                    ),
+                    np.ascontiguousarray(
+                        target_binary,
+                        dtype=np.float64,
+                    ),
+                    [int(index) for index in indices],
+                    [int(index) for index in feature_indices],
+                )
+            except Exception:
+                pass
+
         values = np.asarray(
             representative_matrix[np.ix_(indices, feature_indices)],
             dtype=np.float64,
@@ -978,6 +1020,14 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     ) -> np.ndarray:
         if state is None or feature_indices.size == 0:
             return np.zeros(len(feature_indices), dtype=np.float64)
+        if hasattr(state, "scores"):
+            try:
+                return np.asarray(
+                    state.scores([int(index) for index in feature_indices]),
+                    dtype=np.float64,
+                )
+            except Exception:
+                pass
         positions = np.asarray(
             [state["positions"][int(index)] for index in feature_indices],
             dtype=np.int64,
@@ -994,6 +1044,12 @@ class VarClusACE(TransformerMixin, BaseEstimator):
     ) -> None:
         if state is None:
             return
+        if hasattr(state, "update"):
+            try:
+                state.update(int(feature_index))
+                return
+            except Exception:
+                pass
         position = state["positions"].get(int(feature_index))
         if position is None:
             return

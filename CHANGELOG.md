@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0a3 - 2026-12-13
+
+- Moved binary optimal numeric binning to a fully native Rust engine with a single per-feature sort reused across cross-validation folds.
+- Replaced merge scoring with correct information-value loss and evaluates unconstrained, increasing-monotonic, and decreasing-monotonic candidate paths; OOF log-loss selects the stable representation.
+- Moved generic binary WOE/target, multiclass one-vs-rest WOE, and regression target-mean fold encoders to Rust with safe Python reference fallbacks.
+- Moved fitted numerical bin assignment used by transform to Rust.
+- Preserved training-only fold statistics, smoothing, missing handling, minimum-bin/event/non-event guardrails, and non-failing fallback semantics.
+- Added a reproducible 150-dataset real-data classification benchmark built from OpenML-CC18, the 2025 classification suite, and AutoML Benchmark classification tasks with dataset de-duplication.
+- Added real-data head-to-head checks against fastbinning on comparable binary numerical features, plus the existing 1M-row microbenchmark as a performance gate.
+
 ## 0.5.0a2 - 2026-12-12
 
 - Added a cheap cross-fitted quantile screening pass before supervised optimal numeric binning; weak numeric features stay on the fast quantile path instead of paying the full optimal-binning cost.
