@@ -428,6 +428,9 @@ class _FitMixin:
                         "binning_engine": str(
                             result.get("engine", "python_reference")
                         ),
+                        "prebin_strategy": str(
+                            result.get("prebin_strategy", "python_reference")
+                        ),
                         "native_error": result.get("native_error"),
                     },
                 )

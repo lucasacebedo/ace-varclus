@@ -13,6 +13,9 @@
 
 use rayon::prelude::*;
 
+const SHARED_PREBIN_MIN_ROWS: usize = 100_000;
+const SHARED_PREBIN_SAMPLE_SIZE: usize = 65_536;
+
 #[derive(Clone, Debug)]
 pub struct NativeOptimalOutput {
     pub edges: Vec<f64>,
@@ -40,6 +43,7 @@ pub struct NativeOptimalOutput {
     pub trend: &'static str,
     pub n_unique: usize,
     pub n_missing: usize,
+    pub prebin_strategy: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -721,6 +725,403 @@ fn score_candidate(
     })
 }
 
+
+fn sampled_sorted_finite(
+    values: &[f64],
+    capacity: usize,
+) -> (Vec<f64>, usize, usize, usize) {
+    let finite_count = values.iter().filter(|value| value.is_finite()).count();
+    let n_missing = values.len().saturating_sub(finite_count);
+    if finite_count == 0 {
+        return (Vec::new(), 0, n_missing, 0);
+    }
+    let target = finite_count.min(capacity.max(2));
+    let mut sample = Vec::with_capacity(target);
+    let mut finite_rank = 0usize;
+    let mut next_sample = 0usize;
+    for &value in values {
+        if !value.is_finite() {
+            continue;
+        }
+        while next_sample < target
+            && finite_rank * target >= next_sample * finite_count
+        {
+            sample.push(value);
+            next_sample += 1;
+        }
+        finite_rank += 1;
+        if sample.len() >= target {
+            break;
+        }
+    }
+    if sample.len() < target {
+        for &value in values.iter().rev() {
+            if value.is_finite() {
+                sample.push(value);
+                if sample.len() >= target {
+                    break;
+                }
+            }
+        }
+    }
+    sample.truncate(target);
+    sample.par_sort_unstable_by(f64::total_cmp);
+    let sample_unique = if sample.is_empty() {
+        0
+    } else {
+        1 + sample.windows(2).filter(|pair| pair[0] != pair[1]).count()
+    };
+    let n_unique = if sample_unique <= 1 {
+        sample_unique
+    } else if sample_unique * 4 < sample.len() {
+        sample_unique
+    } else {
+        ((sample_unique as f64 / sample.len() as f64) * finite_count as f64)
+            .round()
+            .clamp(sample_unique as f64, finite_count as f64) as usize
+    };
+    (sample, finite_count, n_missing, n_unique)
+}
+
+fn shared_fold_builds(
+    values: &[f64],
+    y: &[i8],
+    fold_ids: &[i32],
+    n_folds: usize,
+    base_edges: &[f64],
+    candidate_bins: &[usize],
+    has_missing: bool,
+    min_bin_fraction: f64,
+    min_events: usize,
+    min_nonevents: usize,
+) -> (Vec<FoldBuild>, Vec<f64>, Vec<f64>) {
+    let prebins = base_edges.len() + 1;
+    let n_bins = prebins + usize::from(has_missing);
+    let mut fold_event = vec![vec![0.0_f64; n_bins]; n_folds];
+    let mut fold_total = vec![vec![0.0_f64; n_bins]; n_folds];
+
+    for row in 0..values.len() {
+        let fold = fold_ids[row] as usize;
+        let code = if values[row].is_finite() {
+            bin_right(base_edges, values[row])
+        } else if has_missing {
+            prebins
+        } else {
+            continue;
+        };
+        fold_total[fold][code] += 1.0;
+        fold_event[fold][code] += f64::from(y[row]);
+    }
+
+    let mut full_event = vec![0.0_f64; n_bins];
+    let mut full_total = vec![0.0_f64; n_bins];
+    for fold in 0..n_folds {
+        for bin in 0..n_bins {
+            full_event[bin] += fold_event[fold][bin];
+            full_total[bin] += fold_total[fold][bin];
+        }
+    }
+
+    let folds = (0..n_folds)
+        .into_par_iter()
+        .map(|fold| {
+            let train_event: Vec<f64> = full_event
+                .iter()
+                .zip(&fold_event[fold])
+                .map(|(&full, &heldout)| full - heldout)
+                .collect();
+            let train_total: Vec<f64> = full_total
+                .iter()
+                .zip(&fold_total[fold])
+                .map(|(&full, &heldout)| full - heldout)
+                .collect();
+            let train_rows: f64 = train_total.iter().sum();
+            let minimum_count = (min_bin_fraction * train_rows).max(1.0);
+            let partitions = candidate_partitions(
+                base_edges,
+                &train_event[..prebins],
+                &train_total[..prebins],
+                candidate_bins,
+                minimum_count,
+                min_events,
+                min_nonevents,
+            );
+            let mut candidates = Vec::with_capacity(partitions.len());
+            for partition in partitions {
+                let (candidate_train_event, candidate_train_total) = collapse_stats(
+                    &train_event,
+                    &train_total,
+                    &partition.groups,
+                    has_missing,
+                );
+                let (valid_event, valid_total) = collapse_stats(
+                    &fold_event[fold],
+                    &fold_total[fold],
+                    &partition.groups,
+                    has_missing,
+                );
+                let train_nonevent: Vec<f64> = candidate_train_total
+                    .iter()
+                    .zip(&candidate_train_event)
+                    .map(|(&total, &event)| total - event)
+                    .collect();
+                let valid_nonevent: Vec<f64> = valid_total
+                    .iter()
+                    .zip(&valid_event)
+                    .map(|(&total, &event)| total - event)
+                    .collect();
+                candidates.push(FoldCandidate {
+                    edges: partition.edges,
+                    train_event: candidate_train_event,
+                    train_nonevent,
+                    train_total: candidate_train_total,
+                    valid_event,
+                    valid_nonevent,
+                    n_bins: partition.finite_bins + usize::from(has_missing),
+                    finite_bins: partition.finite_bins,
+                    trend: partition.trend,
+                });
+            }
+            FoldBuild {
+                candidates,
+                prebins,
+            }
+        })
+        .collect();
+    (folds, full_event, full_total)
+}
+
+fn choose_best_candidate(
+    folds: &[FoldBuild],
+    candidates: &[usize],
+    alphas: &[f64],
+    woe_clip: f64,
+    mode_target: bool,
+    n_rows: usize,
+    bin_penalty: f64,
+) -> Option<Best> {
+    let mut best: Option<Best> = None;
+    for &finite_bins in candidates {
+        for trend in [Trend::None, Trend::Increasing, Trend::Decreasing] {
+            for &alpha in alphas {
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let Some(score) = score_candidate(
+                    folds,
+                    finite_bins,
+                    trend,
+                    alpha,
+                    woe_clip,
+                    mode_target,
+                    n_rows,
+                    bin_penalty,
+                ) else {
+                    continue;
+                };
+                let replace = match best.as_ref() {
+                    None => true,
+                    Some(current) => {
+                        let calibration_tolerance =
+                            (current.baseline_loss * 0.0005).max(1e-5);
+                        score.selection_loss
+                            < current.selection_loss - calibration_tolerance
+                            || (
+                                (score.selection_loss - current.selection_loss).abs()
+                                    <= calibration_tolerance
+                                    && score.oof_auc > current.oof_auc
+                            )
+                    }
+                };
+                if replace {
+                    best = Some(score);
+                }
+            }
+        }
+    }
+    best
+}
+
+fn fit_shared_prebins(
+    values: &[f64],
+    y: &[i8],
+    fold_ids: &[i32],
+    candidates: &[usize],
+    alphas: &[f64],
+    woe_clip: f64,
+    bin_penalty: f64,
+    prebin_count: usize,
+    has_missing: bool,
+    min_bin_fraction: f64,
+    min_events: usize,
+    min_nonevents: usize,
+    mode_target: bool,
+    output_rows: Option<&[usize]>,
+    relaxed: bool,
+    n_folds: usize,
+) -> Result<NativeOptimalOutput, String> {
+    let (sample, finite_count, n_missing, n_unique) =
+        sampled_sorted_finite(values, SHARED_PREBIN_SAMPLE_SIZE);
+    if finite_count == 0 {
+        return Err("optimal binning requires at least one finite row".to_string());
+    }
+    let base_edges = quantile_edges(&sample, prebin_count.max(2));
+    let prebins = base_edges.len() + 1;
+    let (folds, full_event_base, full_total_base) = shared_fold_builds(
+        values,
+        y,
+        fold_ids,
+        n_folds,
+        &base_edges,
+        candidates,
+        has_missing,
+        min_bin_fraction,
+        min_events,
+        min_nonevents,
+    );
+
+    let best = match choose_best_candidate(
+        &folds,
+        candidates,
+        alphas,
+        woe_clip,
+        mode_target,
+        values.len(),
+        bin_penalty,
+    ) {
+        Some(best) => best,
+        None if !relaxed && (min_bin_fraction > 0.0 || min_events > 0 || min_nonevents > 0) => {
+            return fit_shared_prebins(
+                values,
+                y,
+                fold_ids,
+                candidates,
+                alphas,
+                woe_clip,
+                bin_penalty,
+                prebin_count,
+                has_missing,
+                0.0,
+                0,
+                0,
+                mode_target,
+                output_rows,
+                true,
+                n_folds,
+            );
+        }
+        None => {
+            return Err(
+                "shared-prebin optimal binning could not build a complete OOF candidate"
+                    .to_string(),
+            )
+        }
+    };
+
+    let mut fold_states: Vec<(Vec<f64>, Vec<f64>, usize)> =
+        Vec::with_capacity(n_folds);
+    for fold in &folds {
+        let part = find_candidate(fold, best.finite_bins, best.trend)
+            .ok_or_else(|| "chosen candidate missing from a fold".to_string())?;
+        let (map, _, _) = mapping(
+            &part.train_event,
+            &part.train_nonevent,
+            &part.train_total,
+            best.alpha,
+            woe_clip,
+            mode_target,
+        );
+        fold_states.push((part.edges.clone(), map, part.finite_bins));
+    }
+
+    let mut oof = vec![0.0_f64; values.len()];
+    for row in 0..values.len() {
+        let fold = fold_ids[row] as usize;
+        let (edges, map, finite_bins) = &fold_states[fold];
+        let code = if values[row].is_finite() {
+            bin_right(edges, values[row])
+        } else if has_missing {
+            *finite_bins
+        } else {
+            continue;
+        };
+        oof[row] = map[code];
+    }
+
+    let full_minimum_count = (min_bin_fraction * values.len() as f64).max(1.0);
+    let partitions = candidate_partitions(
+        &base_edges,
+        &full_event_base[..prebins],
+        &full_total_base[..prebins],
+        &[best.finite_bins.min(prebins)],
+        full_minimum_count,
+        min_events,
+        min_nonevents,
+    );
+    let partition = partitions
+        .iter()
+        .find(|partition| partition.trend == best.trend)
+        .or_else(|| partitions.iter().find(|partition| partition.trend == Trend::None))
+        .ok_or_else(|| "could not build final shared-prebin partition".to_string())?;
+
+    let (full_event, full_total) = collapse_stats(
+        &full_event_base,
+        &full_total_base,
+        &partition.groups,
+        has_missing,
+    );
+    let full_nonevent: Vec<f64> = full_total
+        .iter()
+        .zip(&full_event)
+        .map(|(&total, &event)| total - event)
+        .collect();
+    let (full_encoding, unknown_encoding, information_value) = mapping(
+        &full_event,
+        &full_nonevent,
+        &full_total,
+        best.alpha,
+        woe_clip,
+        mode_target,
+    );
+    let finite_bins = partition.finite_bins;
+    let output_oof = match output_rows {
+        Some(rows) => rows
+            .iter()
+            .map(|&row| oof.get(row).copied().unwrap_or(0.0))
+            .collect(),
+        None => oof,
+    };
+
+    Ok(NativeOptimalOutput {
+        edges: partition.edges.clone(),
+        missing_bin_index: if has_missing { finite_bins as isize } else { -1 },
+        n_bins: finite_bins + usize::from(has_missing),
+        alpha: best.alpha,
+        full_encoding,
+        unknown_encoding,
+        oof: output_oof,
+        loss: best.loss,
+        baseline_loss: best.baseline_loss,
+        selection_loss: best.selection_loss,
+        quality: best.quality,
+        oof_auc: best.oof_auc,
+        information_value,
+        prebins,
+        merge_steps: prebins.saturating_sub(finite_bins),
+        fold_prebins_min: prebins,
+        fold_prebins_max: prebins,
+        candidate_bins: candidates.to_vec(),
+        min_bin_fraction,
+        min_events,
+        min_nonevents,
+        guardrails_relaxed: relaxed,
+        trend: best.trend.name(),
+        n_unique,
+        n_missing,
+        prebin_strategy: "shared_sampled_target_free",
+    })
+}
+
 fn mapping(
     event: &[f64],
     nonevent: &[f64],
@@ -807,6 +1208,27 @@ fn fit_impl(
     candidates.sort_unstable();
     candidates.dedup();
 
+    if values.len() >= SHARED_PREBIN_MIN_ROWS {
+        return fit_shared_prebins(
+            values,
+            y,
+            fold_ids,
+            &candidates,
+            alphas,
+            woe_clip,
+            bin_penalty,
+            prebin_count,
+            has_missing,
+            min_bin_fraction,
+            min_events,
+            min_nonevents,
+            mode_target,
+            output_rows,
+            relaxed,
+            n_folds,
+        );
+    }
+
     let mut sorted_finite_indices: Vec<usize> = values
         .iter()
         .enumerate()
@@ -850,47 +1272,15 @@ fn fit_impl(
         })
         .collect();
 
-    let mut best: Option<Best> = None;
-    for &finite_bins in &candidates {
-        for trend in [Trend::None, Trend::Increasing, Trend::Decreasing] {
-            for &alpha in alphas {
-                if alpha <= 0.0 {
-                    continue;
-                }
-                let Some(score) = score_candidate(
-                    &folds,
-                    finite_bins,
-                    trend,
-                    alpha,
-                    woe_clip,
-                    mode_target,
-                    values.len(),
-                    bin_penalty,
-                ) else {
-                    continue;
-                };
-                let replace = match best.as_ref() {
-                    None => true,
-                    Some(current) => {
-                        let calibration_tolerance =
-                            (current.baseline_loss * 0.0005).max(1e-5);
-                        score.selection_loss
-                            < current.selection_loss - calibration_tolerance
-                            || (
-                                (score.selection_loss - current.selection_loss).abs()
-                                    <= calibration_tolerance
-                                    && score.oof_auc > current.oof_auc
-                            )
-                    }
-                };
-                if replace {
-                    best = Some(score);
-                }
-            }
-        }
-    }
-
-    let best = match best {
+    let best = match choose_best_candidate(
+        &folds,
+        &candidates,
+        alphas,
+        woe_clip,
+        mode_target,
+        values.len(),
+        bin_penalty,
+    ) {
         Some(best) => best,
         None if !relaxed && (min_bin_fraction > 0.0 || min_events > 0 || min_nonevents > 0) => {
             return fit_impl(
@@ -1068,6 +1458,7 @@ fn fit_impl(
         trend: best.trend.name(),
         n_unique,
         n_missing,
+        prebin_strategy: "fold_exact",
     })
 }
 
