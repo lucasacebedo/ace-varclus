@@ -1,0 +1,232 @@
+name: openml-150-native-binning
+
+concurrency:
+  group: openml150-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "rust/src/**"
+      - "src/varclus_ace/**"
+      - "benchmarks/build_openml_manifest.py"
+      - "benchmarks/benchmark_openml_150.py"
+      - ".github/workflows/openml-150.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.100.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -U pip maturin
+      - run: maturin build --release --out dist --interpreter python
+      - name: Build deterministic OpenML-150 manifest
+        id: manifest
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pip install "openml>=0.15"
+          python benchmarks/build_openml_manifest.py \
+            --limit 150 \
+            --output openml150_manifest.json 2>&1 | tee manifest.log
+      - name: Report manifest failure
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f manifest.log ]; then
+            {
+              echo '### OpenML-150 manifest failure'
+              echo
+              echo '~~~text'
+              tail -n 200 manifest.log
+              echo '~~~'
+            } > manifest-comment.md
+            gh pr comment ${{ github.event.pull_request.number }} --body-file manifest-comment.md
+          fi
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ace-wheel
+          path: dist/*.whl
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: openml150-manifest
+          path: openml150_manifest.json
+
+  benchmark:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: ace-wheel
+          path: dist
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: openml150-manifest
+          path: manifest
+      - name: Install benchmark dependencies
+        shell: bash
+        run: |
+          python -m pip install -U pip
+          python -m pip install dist/*.whl
+          python -m pip install "openml>=0.15" "fastbinning==0.0.4" || \
+            python -m pip install "openml>=0.15" "git+https://github.com/hanacardData/fastbinning.git@main"
+      - name: Run real-data shard
+        continue-on-error: true
+        env:
+          OPENML_CACHE_DIR: ${{ runner.temp }}/openml-cache
+        run: |
+          python benchmarks/benchmark_openml_150.py \
+            --limit 150 \
+            --manifest manifest/openml150_manifest.json \
+            --shard-index ${{ matrix.shard }} \
+            --shard-count 10 \
+            --max-rows 100000 \
+            --fast-features 5 \
+            --output-dir "benchmarks/results/openml150"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: openml150-${{ matrix.shard }}
+          path: benchmarks/results/openml150/*
+          if-no-files-found: warn
+
+  aggregate:
+    needs: benchmark
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: openml150-*
+          path: collected
+          merge-multiple: true
+      - name: Aggregate and gate
+        id: aggregate
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import pathlib
+          import statistics
+
+          files = sorted(pathlib.Path("collected").glob("openml150_shard_*.json"))
+          rows = []
+          environments = []
+          for path in files:
+              payload = json.loads(path.read_text())
+              rows.extend(payload.get("results", []))
+              environments.append(payload.get("environment", {}))
+
+          ok = [r for r in rows if r.get("status") == "ok"]
+          failed = [r for r in rows if r.get("status") != "ok"]
+          ratios = [
+              r["median_ace_vs_fast_time_ratio"]
+              for r in ok
+              if r.get("median_ace_vs_fast_time_ratio") is not None
+          ]
+          auc_deltas = [
+              r["median_ace_minus_fast_auc"]
+              for r in ok
+              if r.get("median_ace_minus_fast_auc") is not None
+          ]
+          summary = {
+              "shards_found": len(files),
+              "datasets": len(rows),
+              "successes": len(ok),
+              "failures": len(failed),
+              "success_rate": len(ok) / max(len(rows), 1),
+              "median_fit_seconds": statistics.median(
+                  [r["fit_seconds"] for r in ok]
+              ) if ok else None,
+              "median_seconds_per_million_input_cells": statistics.median(
+                  [r["seconds_per_million_input_cells"] for r in ok]
+              ) if ok else None,
+              "binary_numeric_datasets_compared": len(ratios),
+              "median_ace_vs_fast_time_ratio": (
+                  statistics.median(ratios) if ratios else None
+              ),
+              "median_ace_minus_fast_auc": (
+                  statistics.median(auc_deltas) if auc_deltas else None
+              ),
+              "failed": [
+                  {
+                      "task_id": r.get("task_id"),
+                      "dataset_id": r.get("dataset_id"),
+                      "error": r.get("error"),
+                  }
+                  for r in failed
+              ],
+          }
+          pathlib.Path("openml150_summary.json").write_text(
+              json.dumps(summary, indent=2)
+          )
+          print(json.dumps(summary, indent=2))
+
+          if len(files) != 10 or len(rows) != 150:
+              raise SystemExit(
+                  f"Incomplete benchmark: {len(files)} shards, {len(rows)} datasets"
+              )
+          if failed:
+              raise SystemExit(f"{len(failed)} OpenML datasets failed")
+          PY
+      - name: Comment PR
+        if: always() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          python - <<'PY' > comment.md
+          import json
+          import pathlib
+          if pathlib.Path("openml150_summary.json").exists():
+              s=json.loads(pathlib.Path("openml150_summary.json").read_text())
+              print("## OpenML-150 native validation")
+              print()
+              print(f"- Datasets: **{s['datasets']}**")
+              print(f"- Successes: **{s['successes']}**")
+              print(f"- Failures: **{s['failures']}**")
+              print(f"- Success rate: **{s['success_rate']:.2%}**")
+              print(f"- Median ACE fit: **{s['median_fit_seconds']:.4f}s**" if s['median_fit_seconds'] is not None else "- Median ACE fit: n/a")
+              ratio=s.get('median_ace_vs_fast_time_ratio')
+              delta=s.get('median_ace_minus_fast_auc')
+              print(f"- Median ACE/fastbinning runtime on comparable real numeric features: **{ratio:.3f}x**" if ratio is not None else "- No comparable binary numeric features")
+              print(f"- Median validation AUC delta ACE-fastbinning: **{delta:+.6f}**" if delta is not None else "")
+              if s["failed"]:
+                  print()
+                  print("Failures:")
+                  for row in s["failed"][:20]:
+                      print(f"- dataset {row['dataset_id']} / task {row['task_id']}: {row['error']}")
+          else:
+              print("OpenML-150 aggregation did not produce a summary.")
+          PY
+          gh pr comment "$PR" --body-file comment.md
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: openml150-summary
+          path: openml150_summary.json
+          if-no-files-found: warn

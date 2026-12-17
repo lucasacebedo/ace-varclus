@@ -6,6 +6,11 @@ from typing import Any
 
 import numpy as np
 
+try:
+    from . import _native
+except ImportError:
+    _native = None
+
 from ._preprocessing_types import _EPS, _MISSING, _FeatureState
 
 
@@ -63,6 +68,8 @@ class _SupervisedMixin:
         for metric in ("information_value", "mutual_information", "raw_loss"):
             if metric in best:
                 diagnostics[metric] = float(best[metric])
+        if "engine" in best:
+            diagnostics["encoding_engine"] = str(best["engine"])
 
         state = _FeatureState(
             name=name,
@@ -109,6 +116,28 @@ class _SupervisedMixin:
         *,
         output_rows: np.ndarray | None = None,
     ) -> dict[str, Any]:
+        if _native is not None and hasattr(_native, "encode_binary_codes"):
+            try:
+                rows = (
+                    None
+                    if output_rows is None
+                    else np.ascontiguousarray(output_rows, dtype=np.int64)
+                )
+                return dict(
+                    _native.encode_binary_codes(
+                        np.ascontiguousarray(codes, dtype=np.int32),
+                        int(n_bins),
+                        np.ascontiguousarray(y, dtype=np.int8),
+                        np.ascontiguousarray(fold_ids, dtype=np.int32),
+                        [float(alpha) for alpha in alphas],
+                        float(self.woe_clip),
+                        self.mode_ == "target",
+                        rows,
+                    )
+                )
+            except Exception:
+                pass
+
         n_folds = int(fold_ids.max() + 1)
         flat = fold_ids.astype(np.int64) * n_bins + codes
         fold_event = np.bincount(
@@ -242,6 +271,26 @@ class _SupervisedMixin:
         *,
         output_rows: np.ndarray | None = None,
     ) -> dict[str, Any]:
+        if _native is not None and hasattr(_native, "encode_regression_codes"):
+            try:
+                rows = (
+                    None
+                    if output_rows is None
+                    else np.ascontiguousarray(output_rows, dtype=np.int64)
+                )
+                return dict(
+                    _native.encode_regression_codes(
+                        np.ascontiguousarray(codes, dtype=np.int32),
+                        int(n_bins),
+                        np.ascontiguousarray(y, dtype=np.float64),
+                        np.ascontiguousarray(fold_ids, dtype=np.int32),
+                        [float(alpha) for alpha in alphas],
+                        rows,
+                    )
+                )
+            except Exception:
+                pass
+
         n_folds = int(fold_ids.max() + 1)
         flat = fold_ids.astype(np.int64) * n_bins + codes
         fold_count = np.bincount(
@@ -331,6 +380,28 @@ class _SupervisedMixin:
         *,
         output_rows: np.ndarray | None = None,
     ) -> dict[str, Any]:
+        if _native is not None and hasattr(_native, "encode_multiclass_codes"):
+            try:
+                rows = (
+                    None
+                    if output_rows is None
+                    else np.ascontiguousarray(output_rows, dtype=np.int64)
+                )
+                return dict(
+                    _native.encode_multiclass_codes(
+                        np.ascontiguousarray(codes, dtype=np.int32),
+                        int(n_bins),
+                        np.ascontiguousarray(y, dtype=np.int32),
+                        np.ascontiguousarray(fold_ids, dtype=np.int32),
+                        int(n_classes),
+                        [float(alpha) for alpha in alphas],
+                        float(self.woe_clip),
+                        rows,
+                    )
+                )
+            except Exception:
+                pass
+
         n_folds = int(fold_ids.max() + 1)
         flat = (
             (fold_ids.astype(np.int64) * n_bins + codes) * n_classes + y

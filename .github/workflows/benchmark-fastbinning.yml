@@ -1,0 +1,83 @@
+name: benchmark-fastbinning
+
+concurrency:
+  group: fastbinning-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+
+permissions:
+  contents: read
+  pull-requests: write
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "benchmarks/benchmark_fastbinning.py"
+      - ".github/workflows/benchmark-fastbinning.yml"
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.100.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -U pip maturin
+      - name: Install ACE dependencies
+        run: python -m pip install "numpy>=2.5.5,<3" "pandas>=3.1.2,<4" "scikit-learn>=1.9.1,<2" "scipy>=1.18.1,<2" "joblib>=1.6.0,<2"
+      - name: Build and install ACE
+        run: |
+          maturin build --release --out dist --interpreter python
+          python -m pip install --no-deps --force-reinstall dist/*.whl
+      - name: Install fastbinning
+        run: |
+          python -m pip install fastbinning==0.0.4 || python -m pip install "git+https://github.com/hanacardData/fastbinning.git@main"
+      - name: Run 1M benchmark
+        shell: bash
+        run: |
+          set -o pipefail
+          python benchmarks/benchmark_fastbinning.py --rows 1000000 --repeats 3 --folds 5 | tee benchmark.log
+          grep '^RESULT_JSON=' benchmark.log | sed 's/^RESULT_JSON=//' > benchmark.json
+      - name: Comment benchmark result
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -f benchmark.json ]; then
+            python - <<'PY' > benchmark-comment.md
+          import json
+          r = json.load(open("benchmark.json"))
+          f = r["fastbinning_direct"]
+          fc = r["fastbinning_cross_fitted"]
+          a = r["ace_cross_fitted"]
+          c = r["comparison"]
+          print("## ACE 0.5.0a2 vs fastbinning 0.0.4 — 1M rows")
+          print()
+          print("| Metric | fastbinning direct | fastbinning 5-fold OOF | ACE 5-fold OOF |")
+          print("|---|---:|---:|---:|")
+          print(f"| Time (s) | {f['median_seconds']:.6f} | {fc['seconds']:.6f} | {a['median_seconds']:.6f} |")
+          print(f"| IV | {f['iv']:.6f} | — | {a['iv']:.6f} |")
+          print(f"| OOF AUC | — | {fc['oof_auc']:.6f} | {a['oof_auc']:.6f} |")
+          print(f"| OOF Gini | — | {fc['oof_gini']:.6f} | {a['oof_gini']:.6f} |")
+          print(f"| Final bins | {f['n_bins']} | — | {a['n_bins']} |")
+          print(f"| Monotonic event rate | {f['monotonic_event_rate']} | — | {a['monotonic_event_rate']} |")
+          print()
+          print(f"ACE / fast direct runtime: **{c['ace_vs_fast_direct_time_ratio']:.2f}x**")
+          print(f"ACE / fast 5-fold runtime: **{c['ace_vs_fast_crossfit_time_ratio']:.2f}x**")
+          print(f"OOF AUC delta (ACE-fast): **{c['ace_minus_fast_oof_auc']:+.6f}**")
+          print()
+          print("Raw JSON follows.")
+          print(json.dumps(r, indent=2, sort_keys=True))
+          PY
+            gh pr comment "$PR" --body-file benchmark-comment.md
+          else
+            gh pr comment "$PR" --body "Benchmark failed before producing benchmark.json. Inspect the workflow logs."
+          fi

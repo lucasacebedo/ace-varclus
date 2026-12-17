@@ -542,7 +542,13 @@ def test_collapse_projector_matches_multiclass_training_blocks() -> None:
         selector.n_features_in_,
     )
     fresh = _CollapseProjector.fit(encoded, groups, selector.n_features_in_)
-    np.testing.assert_allclose(fresh.transform(encoded), collapsed)
+    fresh_values = fresh.transform(encoded)
+    # Eigenvectors are mathematically unique only up to sign. Align each
+    # independently fitted axis before comparing the projected training blocks.
+    for column in range(fresh_values.shape[1]):
+        if float(fresh_values[:, column] @ collapsed[:, column]) < 0.0:
+            fresh_values[:, column] *= -1.0
+    np.testing.assert_allclose(fresh_values, collapsed)
     scores = selector.score_observations(frame)
     assert scores.shape == (n, len(selector.cluster_model_.clusters))
     assert np.isfinite(scores).all()
