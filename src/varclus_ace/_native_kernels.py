@@ -108,26 +108,30 @@ def categorical_codes_rust(
     rare_category_fraction: float,
     max_categories: int,
 ) -> tuple[np.ndarray, dict[str, int], int]:
-    """Rank with pandas, then assign codes in Rust.
+    """Count, rank, pool, and assign categorical levels in Rust.
 
-    ``value_counts`` plus ``sort_values`` decides tied frequencies, and that
-    order changes with the pandas build. Counting the levels again in Rust
-    kept a different slice of a tie, so the native kernel only walks the rows.
+    Frequency ties are deterministic across platforms: count descending, then
+    lexical value ascending. Python only normalizes pandas missing/string values
+    before handing one contiguous object array to the native engine.
     """
     if _native is None:
         raise RuntimeError("native extension is not installed")
     if not isinstance(series, pd.Series):
         series = pd.Series(series)
     normalized = series.astype("string").fillna(_MISSING)
-    mapping = _categorical_mapping(
-        normalized,
-        min_category_count=min_category_count,
-        rare_category_fraction=rare_category_fraction,
-        max_categories=max_categories,
-        n_rows=len(series),
+    array = np.ascontiguousarray(
+        normalized.to_numpy(dtype=object, copy=False),
+        dtype=object,
     )
-    array = np.ascontiguousarray(normalized.to_numpy(dtype=object, copy=False), dtype=object)
-    codes = _native.assign_categorical_codes(array, list(mapping), _RARE)
+    codes, categories = _native.fit_categorical_codes(
+        array,
+        int(min_category_count),
+        float(rare_category_fraction),
+        int(max_categories),
+        _MISSING,
+        _RARE,
+    )
+    mapping = {str(value): index for index, value in enumerate(categories)}
     return np.asarray(codes, dtype=np.int32), mapping, len(mapping)
 
 
@@ -283,3 +287,29 @@ def numeric_codes(
         tuning_sample_size=tuning_sample_size,
         random_state=random_state,
     )
+
+
+def assign_numeric_edges(
+    values: np.ndarray,
+    edges: np.ndarray,
+    missing_bin_index: int | None,
+) -> np.ndarray:
+    """Assign fitted numerical edges in Rust, with NumPy as a safe fallback."""
+    values = np.ascontiguousarray(np.asarray(values, dtype=np.float64))
+    edges = np.ascontiguousarray(np.asarray(edges, dtype=np.float64))
+    if _native is not None and hasattr(_native, "assign_numeric_edges"):
+        try:
+            missing = -1 if missing_bin_index is None else int(missing_bin_index)
+            return np.asarray(
+                _native.assign_numeric_edges(values, edges, missing),
+                dtype=np.int32,
+            )
+        except Exception:
+            pass
+    codes = np.searchsorted(edges, values, side="right").astype(np.int32)
+    missing = ~np.isfinite(values)
+    if missing.any():
+        codes[missing] = (
+            -1 if missing_bin_index is None else int(missing_bin_index)
+        )
+    return codes

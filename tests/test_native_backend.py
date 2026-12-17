@@ -16,7 +16,7 @@ def _matrix(rows: int = 500, cols: int = 12, seed: int = 91) -> np.ndarray:
 
 def test_native_extension_is_built_in_package_ci():
     assert native_available()
-    assert native_version() == "0.5.0-alpha.1"
+    assert native_version() == "0.5.0-alpha.3"
 
 
 def test_rust_correlation_matches_python_reference():
@@ -25,6 +25,8 @@ def test_rust_correlation_matches_python_reference():
     rust_model = cluster_variables(X, quality="fast", backend="rust")
 
     assert rust_model.backend == "rust"
+    assert rust_model.partition_backend == "rust"
+    assert python_model.partition_backend == "python"
     np.testing.assert_allclose(
         rust_model.correlation,
         python_model.correlation,

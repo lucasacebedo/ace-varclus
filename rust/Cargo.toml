@@ -1,6 +1,6 @@
 [package]
 name = "varclus-ace-native"
-version = "0.5.0-alpha.1"
+version = "0.5.0-alpha.3"
 edition = "2024"
 rust-version = "1.87"
 license = "MIT"
@@ -11,6 +11,7 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+faer = "0.24.4"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 numpy = "0.30.0"
 pollster = "1.0.1"
