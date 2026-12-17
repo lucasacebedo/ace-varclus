@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from varclus_ace import MixedDataEncoder, VarClusACE
+from varclus_ace import MixedDataEncoder, VarClusACE, native_available
 
 
 def _binary_signal(n=2400, seed=20261212):
@@ -106,7 +106,7 @@ def test_weak_numeric_signal_uses_quantile_screening_fast_path():
     )
     encoder.fit_transform(X, y)
     row = encoder.feature_diagnostics().iloc[0]
-    assert row["binning_method"] == "quantile_screened"
+    assert row["binning_method"] in {"quantile_screened", "native_screened"}
     assert bool(row["optimal_screened"])
 
 
@@ -147,3 +147,44 @@ def test_varclus_propagates_optimal_fast_path_controls():
     assert pre.optimal_min_bin_fraction == 0.015
     assert pre.optimal_min_events == 4
     assert pre.optimal_min_nonevents == 6
+
+
+def test_native_optimal_binning_is_used_and_monotonic_when_available():
+    X, y = _binary_signal(n=4000)
+    encoder = MixedDataEncoder(
+        optimization="balanced",
+        integer_as_categorical=False,
+        optimal_screening_threshold=0.0,
+        n_jobs=1,
+        random_state=17,
+    )
+    transformed = encoder.fit_transform(X, y)
+    diagnostics = encoder.feature_diagnostics().set_index("feature")
+    row = diagnostics.loc["x"]
+    if native_available():
+        assert bool(row.get("native_optimal_binning", False))
+        assert row["binning_method"] in {"optimal_merge_oof", "native_screened"}
+        assert bool(row["monotonic"])
+        assert row["monotonic_trend"] in {"increasing", "decreasing"}
+        assert np.isfinite(transformed).all()
+
+
+def test_native_optimal_binning_handles_missing_as_learned_bin():
+    X, y = _binary_signal(n=3000)
+    X.loc[X.index[:120], "x"] = np.nan
+    y[:120] = 1
+    encoder = MixedDataEncoder(
+        optimization="balanced",
+        integer_as_categorical=False,
+        optimal_screening_threshold=0.0,
+        n_jobs=1,
+        random_state=23,
+    )
+    encoded = encoder.fit_transform(X, y)
+    row = encoder.feature_diagnostics().set_index("feature").loc["x"]
+    assert bool(row["missing_bin"])
+    assert np.isfinite(encoded).all()
+    table = encoder.binning_table(X, y, "x")
+    missing = table.loc[table["interval"].eq("MISSING")]
+    assert len(missing) == 1
+    assert int(missing.iloc[0]["events"]) == int(y[:120].sum())

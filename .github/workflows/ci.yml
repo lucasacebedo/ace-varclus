@@ -82,8 +82,27 @@ jobs:
             echo '```'
           } > install-comment.md
           gh pr comment ${{ github.event.pull_request.number }} --body-file install-comment.md
-      - if: success()
-        run: pytest -q
+      - name: Pytest
+        if: success()
+        id: pytest
+        shell: bash
+        run: |
+          set -o pipefail
+          pytest -q 2>&1 | tee pytest.log
+      - name: Report pytest failure
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo '### Pytest output'
+            echo
+            echo '~~~text'
+            tail -n 200 pytest.log
+            echo '~~~'
+          } > pytest-comment.md
+          gh pr comment ${{ github.event.pull_request.number }} --body-file pytest-comment.md
       - if: success()
         run: python -m compileall -q src tests examples
 
@@ -118,8 +137,27 @@ jobs:
             echo '```'
           } > rust-comment.md
           gh pr comment ${{ github.event.pull_request.number }} --body-file rust-comment.md
-      - if: success()
-        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+      - name: Clippy
+        if: success()
+        id: clippy
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings 2>&1 | tee clippy.log
+      - name: Report Clippy failure
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo '### Rust Clippy output'
+            echo
+            echo '~~~text'
+            tail -n 160 clippy.log
+            echo '~~~'
+          } > clippy-comment.md
+          gh pr comment ${{ github.event.pull_request.number }} --body-file clippy-comment.md
 
 
   rust-msrv:
@@ -147,4 +185,4 @@ jobs:
           args: --release --out dist -i python3.15
           manylinux: auto
       - run: python -m pip install --force-reinstall dist/*.whl
-      - run: python -c "import varclus_ace; assert varclus_ace.__version__ == '0.5.0a2'"
+      - run: python -c "import varclus_ace; assert varclus_ace.__version__ == '0.6.0a1'"

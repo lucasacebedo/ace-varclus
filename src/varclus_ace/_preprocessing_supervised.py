@@ -6,6 +6,11 @@ from typing import Any
 
 import numpy as np
 
+try:
+    from . import _native
+except ImportError:
+    _native = None
+
 from ._preprocessing_types import _EPS, _MISSING, _FeatureState
 
 
@@ -63,6 +68,7 @@ class _SupervisedMixin:
         for metric in ("information_value", "mutual_information", "raw_loss"):
             if metric in best:
                 diagnostics[metric] = float(best[metric])
+        diagnostics["native_supervised_encoding"] = bool(best.get("native", False))
 
         state = _FeatureState(
             name=name,
@@ -109,6 +115,36 @@ class _SupervisedMixin:
         *,
         output_rows: np.ndarray | None = None,
     ) -> dict[str, Any]:
+        if _native is not None and hasattr(_native, "supervised_binary_codes"):
+            try:
+                native = dict(
+                    _native.supervised_binary_codes(
+                        np.ascontiguousarray(codes, dtype=np.int32),
+                        np.ascontiguousarray(y, dtype=np.int8),
+                        np.ascontiguousarray(fold_ids, dtype=np.int32),
+                        int(n_bins),
+                        [float(value) for value in alphas],
+                        float(self.woe_clip),
+                        mode_target=(self.mode_ == "target"),
+                    )
+                )
+                rows = (
+                    np.arange(len(codes), dtype=np.int64)
+                    if output_rows is None
+                    else np.asarray(output_rows, dtype=np.int64)
+                )
+                native["oof"] = np.asarray(native["oof"], dtype=np.float64)[rows]
+                native["full_encoding"] = np.asarray(
+                    native["full_encoding"], dtype=np.float64
+                )
+                native["unknown_encoding"] = np.asarray(
+                    native["unknown_encoding"], dtype=np.float64
+                )
+                native["native"] = True
+                return native
+            except Exception:
+                pass
+
         n_folds = int(fold_ids.max() + 1)
         flat = fold_ids.astype(np.int64) * n_bins + codes
         fold_event = np.bincount(
@@ -242,6 +278,34 @@ class _SupervisedMixin:
         *,
         output_rows: np.ndarray | None = None,
     ) -> dict[str, Any]:
+        if _native is not None and hasattr(_native, "supervised_regression_codes"):
+            try:
+                native = dict(
+                    _native.supervised_regression_codes(
+                        np.ascontiguousarray(codes, dtype=np.int32),
+                        np.ascontiguousarray(y, dtype=np.float64),
+                        np.ascontiguousarray(fold_ids, dtype=np.int32),
+                        int(n_bins),
+                        [float(value) for value in alphas],
+                    )
+                )
+                rows = (
+                    np.arange(len(codes), dtype=np.int64)
+                    if output_rows is None
+                    else np.asarray(output_rows, dtype=np.int64)
+                )
+                native["oof"] = np.asarray(native["oof"], dtype=np.float64)[rows]
+                native["full_encoding"] = np.asarray(
+                    native["full_encoding"], dtype=np.float64
+                )
+                native["unknown_encoding"] = np.asarray(
+                    native["unknown_encoding"], dtype=np.float64
+                )
+                native["native"] = True
+                return native
+            except Exception:
+                pass
+
         n_folds = int(fold_ids.max() + 1)
         flat = fold_ids.astype(np.int64) * n_bins + codes
         fold_count = np.bincount(
@@ -331,6 +395,35 @@ class _SupervisedMixin:
         *,
         output_rows: np.ndarray | None = None,
     ) -> dict[str, Any]:
+        if _native is not None and hasattr(_native, "supervised_multiclass_codes"):
+            try:
+                native = dict(
+                    _native.supervised_multiclass_codes(
+                        np.ascontiguousarray(codes, dtype=np.int32),
+                        np.ascontiguousarray(y, dtype=np.int32),
+                        np.ascontiguousarray(fold_ids, dtype=np.int32),
+                        int(n_bins),
+                        int(n_classes),
+                        [float(value) for value in alphas],
+                        float(self.woe_clip),
+                    )
+                )
+                full = np.asarray(native["full_encoding"], dtype=np.float64)
+                native["full_encoding"] = full.reshape(n_bins, n_classes)
+                oof = np.asarray(native["oof"], dtype=np.float64).reshape(
+                    len(codes), n_classes
+                )
+                if output_rows is not None:
+                    oof = oof[np.asarray(output_rows, dtype=np.int64)]
+                native["oof"] = oof
+                native["unknown_encoding"] = np.asarray(
+                    native["unknown_encoding"], dtype=np.float64
+                )
+                native["native"] = True
+                return native
+            except Exception:
+                pass
+
         n_folds = int(fold_ids.max() + 1)
         flat = (
             (fold_ids.astype(np.int64) * n_bins + codes) * n_classes + y

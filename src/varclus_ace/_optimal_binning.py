@@ -6,6 +6,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+try:
+    from . import _native
+except ImportError:
+    _native = None
+
 
 @dataclass(frozen=True)
 class BinningCandidate:
@@ -247,6 +252,10 @@ def _logit(value):
     return np.log(value / (1.0 - value))
 
 
+def native_optimal_binning_available() -> bool:
+    return _native is not None and hasattr(_native, "optimal_woe_binary")
+
+
 def fit_binary_optimal_woe(
     values,
     y,
@@ -260,6 +269,7 @@ def fit_binary_optimal_woe(
     min_bin_fraction=0.01,
     min_events=5,
     min_nonevents=5,
+    screening_threshold=0.0,
     mode="woe",
     output_rows=None,
 ):
@@ -269,9 +279,50 @@ def fit_binary_optimal_woe(
     learned only from the complementary training folds. Candidate complexity
     is selected by OOF log-loss plus a small final-bin penalty.
     """
-    values = np.asarray(values, dtype=np.float64)
-    y = np.asarray(y, dtype=np.int8)
-    fold_ids = np.asarray(fold_ids, dtype=np.int32)
+    values = np.ascontiguousarray(np.asarray(values, dtype=np.float64))
+    y = np.ascontiguousarray(np.asarray(y, dtype=np.int8))
+    fold_ids = np.ascontiguousarray(np.asarray(fold_ids, dtype=np.int32))
+
+    if native_optimal_binning_available():
+        try:
+            native = _native.optimal_woe_binary(
+                values,
+                y,
+                fold_ids,
+                [int(value) for value in candidate_bin_counts],
+                [float(value) for value in alphas],
+                float(woe_clip),
+                float(bin_penalty),
+                int(prebin_count),
+                float(min_bin_fraction),
+                int(min_events),
+                int(min_nonevents),
+                float(screening_threshold),
+                mode_target=(mode == "target"),
+            )
+            result = dict(native)
+            rows = (
+                np.arange(len(y), dtype=np.int64)
+                if output_rows is None
+                else np.asarray(output_rows, dtype=np.int64)
+            )
+            result["oof"] = np.asarray(result["oof"], dtype=np.float64)[rows]
+            result["edges"] = np.asarray(result["edges"], dtype=np.float64)
+            result["full_encoding"] = np.asarray(
+                result["full_encoding"], dtype=np.float64
+            )
+            result["unknown_encoding"] = np.asarray(
+                result["unknown_encoding"], dtype=np.float64
+            )
+            result["candidate_bins"] = tuple(
+                int(value) for value in result["candidate_bins"]
+            )
+            result["native"] = True
+            return result
+        except Exception:
+            # Source-only installs and unsupported native edge cases preserve
+            # the validated NumPy implementation as a correctness fallback.
+            pass
     n_rows = max(len(y), 1)
     n_folds = int(fold_ids.max() + 1)
     candidate_bin_counts = sorted({max(2, int(v)) for v in candidate_bin_counts})
@@ -435,6 +486,7 @@ def fit_binary_optimal_woe(
                 min_bin_fraction=0.0,
                 min_events=0,
                 min_nonevents=0,
+                screening_threshold=0.0,
                 mode=mode,
                 output_rows=output_rows,
             )
