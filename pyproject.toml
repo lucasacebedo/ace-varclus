@@ -42,7 +42,7 @@ dev = [
 docs = [
   "mkdocs>=1.6.1,<2",
   "mkdocs-material>=9.8.2,<10",
-  "pymdown-extensions>=13.1.2,<14",
+  "pymdown-extensions>=13.1.2,<15",
 ]
 benchmark = [
   "psutil>=7.2.2,<8",
